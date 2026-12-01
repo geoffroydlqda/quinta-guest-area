@@ -7,11 +7,15 @@
  * neutralisé par la passerelle (content-type text/plain + CSP sandbox) : la
  * version lisible vit donc ici, sur guest.quintamor.com ; l'automation de
  * Tommy consomme la même fonction en JSON (?format=json).
+ * Redesign 1er déc (demande Geoffroy) : UN lieu à la fois, switchers
+ * segmentés Lieu + Année bien visibles, couleurs des catégories reprises du
+ * Dashboard admin (rental #8FC46A / catering #6EA6FF / extras #EF9455 /
+ * bar #B08CF8), barre de composition, icônes de cartes assorties.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
-import { Loader2 } from "lucide-react";
+import { CalendarDays, Euro, Info, Loader2, MapPin, TrendingUp, Users } from "lucide-react";
 
 type Split = { total: number; rental: number; catering: number; extras: number; bar: number; service_credits: number };
 type PropSummary = {
@@ -28,84 +32,64 @@ type PropSummary = {
 type Payload = { generated_at: string; year: string; years: string[]; properties: Record<string, PropSummary> };
 
 const fmt0 = (v: number) => `${v < 0 ? "−" : ""}€${Math.abs(v).toLocaleString("en-GB", { maximumFractionDigits: 0 })}`;
-const TITLES: Record<string, string> = { quinta: "Quinta do Amor", terra: "Terra da Paz", all: "Both locations" };
-const EVENT_LABELS: [string, string][] = [
-  ["retreat", "Retreats"], ["day_retreat", "Day retreats"], ["in_house", "In-house"], ["other", "Other"], ["wedding", "Weddings"],
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// Couleurs des catégories de revenus — mêmes que DashboardCharts / carte
+// Revenue de l'admin, pour que Tommy voie la même langue visuelle.
+const CAT_COLORS = { rental: "#8FC46A", catering: "#6EA6FF", extras: "#EF9455", bar: "#B08CF8" } as const;
+const LOCATIONS: { key: string; label: string; dot: string | null }[] = [
+  { key: "quinta", label: "Quinta do Amor", dot: "#8FC46A" },
+  { key: "terra", label: "Terra da Paz", dot: "#F08CB4" },
+  { key: "all", label: "Both", dot: null },
+];
+const EVENT_ROWS: { key: string; label: string; css: string }[] = [
+  { key: "retreat", label: "Retreats", css: "var(--evt-retreat)" },
+  { key: "day_retreat", label: "Day retreats", css: "var(--evt-day)" },
+  { key: "in_house", label: "In-house", css: "var(--evt-inhouse)" },
+  { key: "other", label: "Other", css: "var(--evt-other)" },
+  { key: "wedding", label: "Weddings", css: "var(--evt-wedding)" },
 ];
 
-function MiniRow({ label, value }: { label: string; value: string | number }) {
+function Segmented<T extends string>({ options, value, onChange }: {
+  options: { key: T; label: string; dot?: string | null }[]; value: T; onChange: (v: T) => void;
+}) {
   return (
-    <div className="flex items-baseline justify-between text-sm py-0.5">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="tabular-nums">{value}</span>
+    <div className="inline-flex rounded-full bg-muted p-1 gap-0.5">
+      {options.map((o) => (
+        <button key={o.key} type="button" onClick={() => onChange(o.key)}
+          className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#679E3F]/50 ${
+            o.key === value ? "bg-card font-semibold shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
+          }`}>
+          {o.dot && <span className="w-2 h-2 rounded-full shrink-0" style={{ background: o.dot }} />}
+          {o.label}
+        </button>
+      ))}
     </div>
   );
 }
 
-function Section({ slug, d, year }: { slug: string; d: PropSummary; year: string }) {
-  const months = d.revenue_by_month_incl_vat;
+function Label({ children }: { children: ReactNode }) {
+  return <div className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground font-medium">{children}</div>;
+}
+
+function Row({ dot, label, value, strong, hint }: { dot?: string; label: string; value: ReactNode; strong?: boolean; hint?: string }) {
   return (
-    <section className="space-y-3">
-      <h2 className="font-semibold text-lg">{TITLES[slug] ?? slug}</h2>
-      <div className="grid gap-3 md:grid-cols-3">
-        <div className="rounded-2xl bg-card border border-border p-4">
-          <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Revenue {year} · excl. VAT</div>
-          <div className="text-2xl font-bold tabular-nums my-1">{fmt0(d.revenue_excl_vat.total)}</div>
-          <MiniRow label="Rental" value={fmt0(d.revenue_excl_vat.rental)} />
-          <MiniRow label="Catering" value={fmt0(d.revenue_excl_vat.catering)} />
-          <MiniRow label="Extras" value={fmt0(d.revenue_excl_vat.extras)} />
-          <MiniRow label="Bar" value={fmt0(d.revenue_excl_vat.bar)} />
-          <MiniRow label="Service credits" value={fmt0(d.revenue_excl_vat.service_credits)} />
-        </div>
-        <div className="rounded-2xl bg-card border border-border p-4">
-          <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Collected · incl. VAT</div>
-          <div className="text-2xl font-bold tabular-nums my-1">{fmt0(d.payments_incl_vat.collected)}</div>
-          <MiniRow label="Contracted" value={fmt0(d.payments_incl_vat.contracted)} />
-          <MiniRow label="Outstanding" value={fmt0(d.payments_incl_vat.outstanding)} />
-          <MiniRow label={`Overdue (${d.payments_incl_vat.overdue.count})`} value={fmt0(d.payments_incl_vat.overdue.amount)} />
-          <MiniRow label={`Overdue all years (${d.payments_incl_vat.overdue_all_years.count})`} value={fmt0(d.payments_incl_vat.overdue_all_years.amount)} />
-        </div>
-        <div className="rounded-2xl bg-card border border-border p-4">
-          <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Events {year}</div>
-          <div className="text-2xl font-bold tabular-nums my-1">{d.events.total}</div>
-          {EVENT_LABELS.map(([k, label]) => (
-            <MiniRow key={k} label={label} value={d.events.by_type[k] ?? 0} />
-          ))}
-          <MiniRow label="Guests expected" value={d.events.guests_expected} />
-          <MiniRow label="Cancelled" value={d.events.cancelled} />
-          <MiniRow label="Season occupancy" value={`${Math.round(d.occupancy.pct)}% (${d.occupancy.nights_occupied}/${d.occupancy.season_nights_total} nights)`} />
-        </div>
-      </div>
-      <div className="rounded-2xl bg-card border border-border overflow-x-auto">
-        <table className="w-full min-w-[560px] text-sm">
-          <thead>
-            <tr className="text-[11px] uppercase tracking-wide text-muted-foreground border-b border-border">
-              <th className="text-left py-2 px-3">Month</th>
-              <th className="text-right py-2 px-3">Rental</th>
-              <th className="text-right py-2 px-3">Catering</th>
-              <th className="text-right py-2 px-3">Extras</th>
-              <th className="text-right py-2 px-3">Bar</th>
-              <th className="text-right py-2 px-3">Total</th>
-              <th className="text-right py-2 px-3">Collected</th>
-            </tr>
-          </thead>
-          <tbody>
-            {months.map((m) => (
-              <tr key={m.month} className="border-b border-border/40 last:border-0">
-                <td className="py-1.5 px-3">{m.month}</td>
-                <td className="py-1.5 px-3 text-right tabular-nums">{m.rental ? fmt0(m.rental) : "·"}</td>
-                <td className="py-1.5 px-3 text-right tabular-nums">{m.catering ? fmt0(m.catering) : "·"}</td>
-                <td className="py-1.5 px-3 text-right tabular-nums">{m.extras ? fmt0(m.extras) : "·"}</td>
-                <td className="py-1.5 px-3 text-right tabular-nums">{m.bar ? fmt0(m.bar) : "·"}</td>
-                <td className="py-1.5 px-3 text-right tabular-nums font-semibold">{m.total ? fmt0(m.total) : "·"}</td>
-                <td className="py-1.5 px-3 text-right tabular-nums">{m.collected ? fmt0(m.collected) : "·"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="text-xs text-muted-foreground">Monthly figures incl. VAT, by event check-in month.</p>
-    </section>
+    <div className="flex items-center gap-2 text-sm py-[3px]">
+      {dot ? <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: dot }} />
+        : <span className="w-2.5 shrink-0" />}
+      <span className="text-muted-foreground flex-1 inline-flex items-center gap-1">
+        {label}
+        {hint && (
+          <span className="group relative inline-flex cursor-help" tabIndex={0} aria-label={hint}>
+            <Info className="w-3.5 h-3.5 text-muted-foreground/60" />
+            <span className="pointer-events-none absolute left-1/2 bottom-full mb-1.5 -translate-x-1/2 w-56 rounded-lg bg-foreground text-background text-xs leading-snug px-2.5 py-1.5 opacity-0 scale-95 transition-all group-hover:opacity-100 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:scale-100 shadow-lg z-10 text-left normal-case tracking-normal">
+              {hint}
+            </span>
+          </span>
+        )}
+      </span>
+      <span className={`tabular-nums ${strong ? "font-semibold" : ""}`}>{value}</span>
+    </div>
   );
 }
 
@@ -113,11 +97,11 @@ export default function PartnerSummary() {
   const { token } = useParams<{ token: string }>();
   const [data, setData] = useState<Payload | null>(null);
   const [year, setYear] = useState<string | null>(null);
+  const [loc, setLoc] = useState<string>("all");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!token) return;
-    setData(null);
     supabase.functions
       .invoke("partner-summary", { body: { key: token, ...(year ? { year } : {}) } })
       .then(({ data: d, error: e }) => {
@@ -129,25 +113,152 @@ export default function PartnerSummary() {
   if (error) return <div className="admin-ui min-h-screen flex items-center justify-center text-sm text-muted-foreground p-6">{error}</div>;
   if (!data) return <div className="admin-ui min-h-screen flex items-center justify-center"><Loader2 className="w-6 h-6 animate-spin text-muted-foreground" /></div>;
 
+  const d = data.properties[loc] ?? data.properties.all;
+  const rev = d.revenue_excl_vat;
+  const pay = d.payments_incl_vat;
+  const segs = [
+    { key: "rental", label: "Rental", v: rev.rental },
+    { key: "catering", label: "Catering", v: rev.catering },
+    { key: "extras", label: "Extras", v: rev.extras },
+    { key: "bar", label: "Bar", v: rev.bar },
+  ] as const;
+  const posTotal = segs.reduce((s, x) => s + Math.max(0, x.v), 0);
+  const collectedPct = pay.contracted > 0 ? Math.min(100, (pay.collected / pay.contracted) * 100) : 0;
+  const maxMonth = Math.max(1, ...d.revenue_by_month_incl_vat.map((m) => m.total));
+
   return (
     <div className="admin-ui min-h-screen bg-background text-foreground">
-      <div className="max-w-5xl mx-auto p-6 space-y-8">
-        <header>
-          <h1 className="text-xl font-bold">Grupo OHM — Partner summary</h1>
-          <p className="text-xs text-muted-foreground mt-1 flex items-center gap-2 flex-wrap">
-            Read-only · no guest data · generated {data.generated_at.slice(0, 16).replace("T", " ")} UTC · year
-            {data.years.map((y) => (
-              <button key={y} type="button"
-                className={y === data.year ? "font-bold text-foreground" : "underline underline-offset-2 hover:text-foreground"}
-                onClick={() => setYear(y)}>{y}</button>
-            ))}
-          </p>
+      <div className="max-w-5xl mx-auto px-5 py-8 space-y-6">
+
+        <header className="space-y-4">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight">Grupo OHM — Partner summary</h1>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Read-only · no guest data · generated {data.generated_at.slice(0, 16).replace("T", " ")} UTC
+            </p>
+          </div>
+          <div className="flex items-center gap-3 flex-wrap">
+            <div className="flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-muted-foreground" />
+              <Segmented options={LOCATIONS.map((l) => ({ key: l.key, label: l.label, dot: l.dot }))} value={loc} onChange={setLoc} />
+            </div>
+            <div className="flex items-center gap-2">
+              <CalendarDays className="w-4 h-4 text-muted-foreground" />
+              <Segmented options={data.years.map((y) => ({ key: y, label: y }))} value={data.year} onChange={(y) => setYear(y)} />
+            </div>
+          </div>
         </header>
-        {(["quinta", "terra", "all"] as const).map((p) => data.properties[p] && (
-          <Section key={p} slug={p} d={data.properties[p]} year={data.year} />
-        ))}
-        <footer className="text-xs text-muted-foreground pb-6">
-          For automations (MatriRoch): fetch the partner-summary endpoint with your key and <code className="bg-muted px-1 rounded">format=json</code>.
+
+        <div className="grid gap-4 md:grid-cols-3">
+          {/* ---- Revenue ---- */}
+          <section className="rounded-2xl bg-card border border-border/60 shadow-sm p-5">
+            <div className="flex items-start justify-between gap-2">
+              <Label>Revenue {data.year} · excl. VAT</Label>
+              <span className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-[#EAF6DF] text-[#679E3F]"><Euro className="w-4 h-4" /></span>
+            </div>
+            <div className="text-[28px] leading-9 font-bold tabular-nums mt-1">{fmt0(rev.total)}</div>
+            {posTotal > 0 && (
+              <div className="mt-3 mb-2 h-2 flex gap-[2px] rounded-full overflow-hidden">
+                {segs.filter((s) => s.v > 0).map((s) => (
+                  <div key={s.key} style={{ width: `${(s.v / posTotal) * 100}%`, background: CAT_COLORS[s.key] }} />
+                ))}
+              </div>
+            )}
+            <div className="mt-1">
+              {segs.map((s) => <Row key={s.key} dot={CAT_COLORS[s.key]} label={s.label} value={fmt0(s.v)} />)}
+              {Math.abs(rev.service_credits) > 0.005 && (
+                <Row label="Service credits" hint="Goodwill reductions granted after the stay for service issues — they reduce net revenue."
+                  value={<span className="text-destructive">{fmt0(rev.service_credits)}</span>} />
+              )}
+            </div>
+          </section>
+
+          {/* ---- Collected ---- */}
+          <section className="rounded-2xl bg-card border border-border/60 shadow-sm p-5">
+            <div className="flex items-start justify-between gap-2">
+              <Label>Collected · incl. VAT</Label>
+              <span className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-[#EDF5FF] text-[#4a86e0]"><TrendingUp className="w-4 h-4" /></span>
+            </div>
+            <div className="text-[28px] leading-9 font-bold tabular-nums mt-1">{fmt0(pay.collected)}</div>
+            <div className="mt-3 mb-2 h-2 rounded-full bg-muted overflow-hidden">
+              <div className="h-full rounded-full bg-[#4a86e0]" style={{ width: `${collectedPct}%` }} />
+            </div>
+            <div className="text-xs text-muted-foreground mb-1">{Math.round(collectedPct)}% of {fmt0(pay.contracted)} contracted</div>
+            <div className="mt-1">
+              <Row label="Outstanding" value={fmt0(pay.outstanding)} />
+              <Row label={`Overdue (${pay.overdue.count})`} value={<span className={pay.overdue.amount > 0 ? "text-destructive font-medium" : ""}>{fmt0(pay.overdue.amount)}</span>} />
+              <Row label={`Overdue all years (${pay.overdue_all_years.count})`} value={<span className={pay.overdue_all_years.amount > 0 ? "text-destructive font-medium" : ""}>{fmt0(pay.overdue_all_years.amount)}</span>} />
+            </div>
+          </section>
+
+          {/* ---- Events & occupancy ---- */}
+          <section className="rounded-2xl bg-card border border-border/60 shadow-sm p-5">
+            <div className="flex items-start justify-between gap-2">
+              <Label>Events {data.year}</Label>
+              <span className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-[#FFEFF6] text-[#d16a9f]"><Users className="w-4 h-4" /></span>
+            </div>
+            <div className="text-[28px] leading-9 font-bold tabular-nums mt-1">
+              {d.events.total}
+              <span className="text-sm font-normal text-muted-foreground ml-2">{d.events.guests_expected} guests{d.events.cancelled > 0 ? ` · ${d.events.cancelled} cancelled` : ""}</span>
+            </div>
+            <div className="mt-3">
+              {EVENT_ROWS.filter((r) => (d.events.by_type[r.key] ?? 0) > 0).map((r) => (
+                <Row key={r.key} dot={r.css} label={r.label} value={d.events.by_type[r.key]} />
+              ))}
+            </div>
+            <div className="mt-3 pt-3 border-t border-border/60">
+              <div className="flex items-baseline justify-between text-sm">
+                <span className="text-muted-foreground">Season occupancy</span>
+                <span className="tabular-nums font-semibold">{Math.round(d.occupancy.pct)}%</span>
+              </div>
+              <div className="mt-1.5 h-2 rounded-full bg-muted overflow-hidden">
+                <div className="h-full rounded-full bg-[#8FC46A]" style={{ width: `${Math.min(100, d.occupancy.pct)}%` }} />
+              </div>
+              <div className="text-xs text-muted-foreground mt-1">
+                {d.occupancy.nights_occupied}/{d.occupancy.season_nights_total} nights · {Math.round(d.occupancy.pct_incl_turnaround)}% incl. turnaround
+              </div>
+            </div>
+          </section>
+        </div>
+
+        {/* ---- Revenue by month ---- */}
+        <section className="rounded-2xl bg-card border border-border/60 shadow-sm overflow-hidden">
+          <div className="flex items-baseline justify-between gap-2 px-5 pt-4 pb-2 flex-wrap">
+            <Label>Revenue by month · incl. VAT, by event check-in</Label>
+            <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+              {segs.map((s) => (
+                <span key={s.key} className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full" style={{ background: CAT_COLORS[s.key] }} />{s.label}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-sm">
+              <tbody>
+                {d.revenue_by_month_incl_vat.map((m, i) => (
+                  <tr key={m.month} className="border-t border-border/40">
+                    <td className="py-1.5 pl-5 pr-2 w-12 text-muted-foreground">{MONTHS[i]}</td>
+                    <td className="py-1.5 pr-3 w-full">
+                      <div className="h-3.5 flex gap-[1.5px] rounded-sm overflow-hidden" style={{ width: `${(m.total / maxMonth) * 100}%`, minWidth: m.total > 0 ? 3 : 0 }}>
+                        {(["rental", "catering", "extras", "bar"] as const).filter((k) => m[k] > 0).map((k) => (
+                          <div key={k} style={{ width: `${(m[k] / m.total) * 100}%`, background: CAT_COLORS[k] }} />
+                        ))}
+                      </div>
+                    </td>
+                    <td className="py-1.5 pr-3 text-right tabular-nums whitespace-nowrap font-semibold">{m.total ? fmt0(m.total) : <span className="text-muted-foreground/40 font-normal">·</span>}</td>
+                    <td className="py-1.5 pr-5 text-right tabular-nums whitespace-nowrap text-xs text-muted-foreground w-36">
+                      {m.total ? `${fmt0(m.collected)} collected` : ""}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <footer className="text-xs text-muted-foreground pb-4">
+          For automations (MatriRoch): fetch the partner-summary endpoint with your key and <code className="bg-muted px-1.5 py-0.5 rounded">format=json</code>.
           Bookings, invoices and payments live in the Quinta do Amor admin.
         </footer>
       </div>
