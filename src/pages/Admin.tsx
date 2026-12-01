@@ -105,6 +105,7 @@ type Installment = {
   moloni_document_id?: number | null;
   invoice_number?: string | null;
   paid_on?: string | null;
+  discount_reason?: string | null;
 };
 
 const SECTION_TITLES: Record<string, string> = {
@@ -556,9 +557,17 @@ const AdminContent = () => {
     return resolvePaymentStatus({ payment_status_override: e.paymentStatusOverride }, inst);
   };
 
-  // Progression de paiement (hors lignes discount) — colonne Payment du tableau
+  // Progression de paiement — colonne Payment du tableau. Hors lignes
+  // discount (gestes commerciaux) et bar, SAUF les remboursements
+  // d'annulation (discount_reason = 'cancellation', montants négatifs payés) :
+  // ils réduisent le payé ET le dû, pour montrer le net réellement conservé
+  // (cas Lauren O'Donohue, 1er déc 2026 : 2 370 payés − 1 870 remboursés
+  // = 500/500, pas 2 370/2 370).
   const paymentProgressFor = (e: EventRow) => {
-    const inst = (installmentsByBooking.get(e.bookingId) || []).filter((i) => i.category !== "discount" && i.category !== "bar");
+    const inst = (installmentsByBooking.get(e.bookingId) || []).filter(
+      (i) => i.category !== "bar" &&
+        (i.category !== "discount" || (i.discount_reason === "cancellation" && i.status === "paid"))
+    );
     const total = inst.reduce((s, i) => s + Number(i.amount_due || 0), 0);
     const paid = inst.filter((i) => i.status === "paid").reduce((s, i) => s + Number(i.amount_due || 0), 0);
     return { paid, total };
