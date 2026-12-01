@@ -52,3 +52,8 @@ verify_jwt = false
 
 [functions.inventory-reminder]
 verify_jwt = false
+
+# Pont partenaire MatriRoch (Tommy) : auth par token app_settings.partner_share
+# vérifié dans le code — lecture seule, agrégats par lieu/année, aucune donnée guest.
+[functions.partner-summary]
+verify_jwt = false
