@@ -17,7 +17,7 @@ import { useParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { CalendarDays, Euro, Info, Loader2, MapPin, TrendingUp, Users } from "lucide-react";
 
-type Split = { total: number; rental: number; catering: number; extras: number; bar: number; service_credits: number };
+type Split = { total: number; rental: number; catering: number; extras: number; bar: number; service_credits: number; cancellation_refunds: number };
 type PropSummary = {
   revenue_excl_vat: Split;
   payments_incl_vat: {
@@ -169,6 +169,10 @@ export default function PartnerSummary() {
               {Math.abs(rev.service_credits) > 0.005 && (
                 <Row label="Service credits" hint="Goodwill reductions granted after the stay for service issues — they reduce net revenue."
                   value={<span className="text-destructive">{fmt0(rev.service_credits)}</span>} />
+              )}
+              {Math.abs(rev.cancellation_refunds ?? 0) > 0.005 && (
+                <Row label="Cancellation refunds" hint="Partial refunds on cancelled bookings (the retained fee stays in Rental) — not related to service quality."
+                  value={<span className="text-destructive">{fmt0(rev.cancellation_refunds)}</span>} />
               )}
             </div>
           </section>

@@ -32,6 +32,7 @@ type Booking = {
 type Inst = {
   booking_id: string; amount_due: number; amount_excl_vat: number | null;
   category: string | null; status: string; due_date: string | null;
+  discount_reason: string | null;
 };
 type Targets = Record<string, { season_start?: string; season_end?: string }>;
 
@@ -52,16 +53,19 @@ function summarise(allBookings: Booking[], insts: Inst[], year: string, todayIso
   const thisYear = insts.filter((i) =>
     countsForMoney(i) && (fin.get(i.booking_id)?.check_in_date || "").startsWith(year));
 
-  // 1) Revenus HT ventilés (extras et bar séparés, contrairement à la carte admin)
-  const rev = { rental: 0, catering: 0, extras: 0, bar: 0, service_credits: 0 };
+  // 1) Revenus HT ventilés (extras et bar séparés, contrairement à la carte admin).
+  // Les échéances discount sont DISSOCIÉES par raison (1er déc 2026, demande
+  // Geoffroy — cas Yuna/Lauren) : discount_reason='cancellation' = remboursement
+  // partiel d'une annulation, le reste = service credits (gestes post-séjour).
+  const rev = { rental: 0, catering: 0, extras: 0, bar: 0, service_credits: 0, cancellation_refunds: 0 };
   for (const i of thisYear) {
     const c = i.category === "catering" ? "catering"
-      : i.category === "discount" ? "service_credits"
+      : i.category === "discount" ? (i.discount_reason === "cancellation" ? "cancellation_refunds" : "service_credits")
       : i.category === "bar" ? "bar"
       : (i.category === "rental" || !i.category) ? "rental" : "extras";
     rev[c as keyof typeof rev] += instHt(i);
   }
-  const revTotal = rev.rental + rev.catering + rev.extras + rev.bar + rev.service_credits;
+  const revTotal = rev.rental + rev.catering + rev.extras + rev.bar + rev.service_credits + rev.cancellation_refunds;
 
   // 2) Encaissé / dû TTC + overdue (année de check-in, comme le dashboard)
   const contracted = thisYear.reduce((s, i) => s + Number(i.amount_due || 0), 0);
@@ -126,6 +130,7 @@ function summarise(allBookings: Booking[], insts: Inst[], year: string, todayIso
     revenue_excl_vat: {
       total: r2(revTotal), rental: r2(rev.rental), catering: r2(rev.catering),
       extras: r2(rev.extras), bar: r2(rev.bar), service_credits: r2(rev.service_credits),
+      cancellation_refunds: r2(rev.cancellation_refunds),
     },
     payments_incl_vat: {
       contracted: r2(contracted), collected: r2(collected), outstanding: r2(outstanding),
@@ -163,6 +168,7 @@ function htmlPage(year: string, years: string[], key: string, props: Record<stri
           <tr><td>Extras</td><td>${fmtEur(d.revenue_excl_vat.extras)}</td></tr>
           <tr><td>Bar</td><td>${fmtEur(d.revenue_excl_vat.bar)}</td></tr>
           <tr><td>Service credits</td><td>${fmtEur(d.revenue_excl_vat.service_credits)}</td></tr>
+          <tr><td>Cancellation refunds</td><td>${fmtEur(d.revenue_excl_vat.cancellation_refunds)}</td></tr>
         </table></div>
       <div class="card"><div class="lbl">Collected · incl. VAT</div><div class="big">${fmtEur(d.payments_incl_vat.collected)}</div>
         <table class="mini">
@@ -234,7 +240,7 @@ serve(async (req) => {
 
     const [{ data: bookings }, { data: insts }, { data: settings }] = await Promise.all([
       admin.from("bookings").select("id,property,check_in_date,check_out_date,guest_count,event_type,is_test,cancelled_at"),
-      admin.from("payment_installments").select("booking_id,amount_due,amount_excl_vat,category,status,due_date"),
+      admin.from("payment_installments").select("booking_id,amount_due,amount_excl_vat,category,status,due_date,discount_reason"),
       admin.from("app_settings").select("key,value").in("key", ["targets", "targets_terra"]),
     ]);
     const targets: Record<string, Targets | null> = { quinta: null, terra: null };

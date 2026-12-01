@@ -1347,10 +1347,13 @@ function DashboardView({
     const instHt = (i: Installment) => i.amount_excl_vat != null
       ? Number(i.amount_excl_vat)
       : Number(i.amount_due || 0) / (i.category === "catering" ? 1.13 : 1.23);
-    const byCat = { rental: 0, catering: 0, extrabar: 0, discount: 0 };
+    // Discounts dissociés par raison (1er déc 2026, cas Yuna/Lauren) :
+    // discount_reason='cancellation' = remboursement partiel d'annulation,
+    // le reste = service credits (gestes post-séjour pour un manquement).
+    const byCat = { rental: 0, catering: 0, extrabar: 0, discount: 0, cancellation: 0 };
     for (const i of thisYear) {
       const c = i.category === "catering" ? "catering"
-        : i.category === "discount" ? "discount"
+        : i.category === "discount" ? (i.discount_reason === "cancellation" ? "cancellation" : "discount")
         : (i.category === "rental" || !i.category) ? "rental" : "extrabar";
       byCat[c] += instHt(i);
     }
@@ -1665,6 +1668,8 @@ function DashboardView({
         ? Number(i.amount_excl_vat)
         : Number(i.amount_due || 0) / (i.category === "catering" ? 1.13 : 1.23);
       contracted += ht;
+      // Les remboursements d'annulation ne polluent pas le yoy des discounts.
+      if (i.category === "discount" && i.discount_reason === "cancellation") continue;
       const c = i.category === "catering" ? "catering"
         : i.category === "discount" ? "discount"
         : (i.category === "rental" || !i.category) ? "rental" : "extrabar";
@@ -1809,6 +1814,20 @@ function DashboardView({
                       <b className="tabular-nums text-destructive">{fmtMoney(kpis.byCat.discount)}</b>
                       <span className="text-xs text-muted-foreground w-9 text-right tabular-nums">
                         {kpis.contractedHt > 0 ? `${Math.round((kpis.byCat.discount / kpis.contractedHt) * 100)}%` : "—"}
+                      </span>
+                      <span className="w-[92px]" />
+                    </div>
+                  )}
+                  {/* Remboursements d'annulation (discount_reason='cancellation') —
+                      dissociés des service credits (1er déc 2026, cas Yuna/Lauren). */}
+                  {Math.abs(kpis.byCat.cancellation) > 0.005 && (
+                    <div className="flex items-baseline gap-2 text-sm flex-wrap">
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0 self-center border border-border bg-muted" />
+                      <span className="text-muted-foreground">Cancellation refunds</span>
+                      <span className="flex-1" />
+                      <b className="tabular-nums text-destructive">{fmtMoney(kpis.byCat.cancellation)}</b>
+                      <span className="text-xs text-muted-foreground w-9 text-right tabular-nums">
+                        {kpis.contractedHt > 0 ? `${Math.round((kpis.byCat.cancellation / kpis.contractedHt) * 100)}%` : "—"}
                       </span>
                       <span className="w-[92px]" />
                     </div>
