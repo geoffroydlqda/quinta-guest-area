@@ -543,6 +543,19 @@ export function FinancePage({ bookings, installments, mode = "accounting" }: {
     await patch(t.id, { notes: v || null });
   };
 
+  // ---- Payer éditable (1er déc 2026, demande Geoffroy) ---------------------
+  // La carte est à son nom, mais une commande (Amazon…) peut être passée par
+  // Loïs : clic sur le payer -> input, pour la mettre au bon nom. Le trigger
+  // fin_tx_payer_alias normalise les graphies connues.
+  const [payerEdit, setPayerEdit] = useState<{ id: string; value: string } | null>(null);
+  const savePayerEdit = async (t: FinTx) => {
+    if (!payerEdit || payerEdit.id !== t.id) return;
+    const v = payerEdit.value.trim();
+    setPayerEdit(null);
+    if ((t.payer ?? "") === v) return;
+    await patch(t.id, { payer: v || null });
+  };
+
   const categorize = async (t: FinTx, category: string, vatOverride?: number) => {
     if (t.amount > 0) {
       toast({ title: "Incoming money is never an expense", description: "Classify it as guest payment, bar payout, internal or other income instead.", variant: "destructive" });
@@ -1599,9 +1612,23 @@ export function FinancePage({ bookings, installments, mode = "accounting" }: {
                         {t.source === "manual" && <span className="text-[10px] text-muted-foreground">manual</span>}
                         {t.source === "split" && <span className="text-[10px] font-medium text-[#7C3AED]">↳ part</span>}</td>
                       <td className="px-3 py-2 max-w-[110px]">
-                        {t.payer ? <span className="block truncate text-[11px] text-muted-foreground" title={t.payer}>{t.payer}</span>
-                          : t.method === "transfer" && t.amount < 0 ? <span className="text-[10px] text-muted-foreground/70" title="Paid by bank transfer — if it's a Revolut Bill, the invoice is in the Bills section of the app">🏦 transfer</span>
-                          : <span className="text-muted-foreground/40">—</span>}
+                        {payerEdit?.id === t.id ? (
+                          <input autoFocus
+                            className="h-7 w-full rounded-md border border-input bg-background px-1 text-[11px]"
+                            value={payerEdit.value}
+                            onChange={(e) => setPayerEdit({ id: t.id, value: e.target.value })}
+                            onKeyDown={(e) => { if (e.key === "Enter") savePayerEdit(t); if (e.key === "Escape") setPayerEdit(null); }}
+                            onBlur={() => savePayerEdit(t)} />
+                        ) : t.payer ? (
+                          <button type="button" className="block max-w-full truncate text-left text-[11px] text-muted-foreground hover:underline decoration-dotted underline-offset-2"
+                            title={`${t.payer} — click to edit`}
+                            onClick={() => setPayerEdit({ id: t.id, value: t.payer ?? "" })}>{t.payer}</button>
+                        ) : t.method === "transfer" && t.amount < 0 ? (
+                          <span className="text-[10px] text-muted-foreground/70" title="Paid by bank transfer — if it's a Revolut Bill, the invoice is in the Bills section of the app">🏦 transfer</span>
+                        ) : (
+                          <button type="button" className="text-muted-foreground/40 hover:text-muted-foreground" title="Set payer"
+                            onClick={() => setPayerEdit({ id: t.id, value: "" })}>—</button>
+                        )}
                       </td>
                       <td className={`px-3 py-2 text-right tabular-nums font-semibold whitespace-nowrap ${t.amount > 0 ? "text-[#178A3F]" : ""}`}>
                         {/* Montant éditable pour les lignes saisies à la main

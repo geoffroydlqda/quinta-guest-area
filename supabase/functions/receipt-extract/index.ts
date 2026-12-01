@@ -14,6 +14,10 @@
 //                                        les transactions carte arrivent souvent 1-2 j
 //                                        apres la facture, le matching a l'ingestion
 //                                        tombait alors dans le vide — 24 aout 2026)
+// v10 (1er déc 2026) : recipient_name extrait (destinataire/livraison) ;
+// sur les factures Amazon, si ce nom matche un membre de staff_profiles,
+// fin_transactions.payer prend son nom (cas Loïs qui commande avec la carte
+// de Geoffroy).
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { z } from "https://esm.sh/zod@3.23.8";
@@ -61,6 +65,7 @@ type Extract = {
   nif: string | null; currency: string | null;
   vat_breakdown: { rate: number; base: number; vat: number }[] | null;
   doc_kind: string | null;
+  recipient_name: string | null;
 };
 
 async function callClaude(b64: string, mime: string): Promise<Extract> {
@@ -84,7 +89,8 @@ async function callClaude(b64: string, mime: string): Promise<Extract> {
   "total_ttc": total amount including VAT as a number,
   "nif": "supplier tax number (NIF/NIPC) or null",
   "currency": "EUR" (or actual),
-  "vat_breakdown": [{ "rate": 23, "base": 10.5, "vat": 2.42 }, ...] per VAT rate found (IVA 6/13/23 in Portugal), or null if not printed
+  "vat_breakdown": [{ "rate": 23, "base": 10.5, "vat": 2.42 }, ...] per VAT rate found (IVA 6/13/23 in Portugal), or null if not printed,
+  "recipient_name": the PERSON the document is addressed or shipped to (ship-to / deliver-to / billing name on Amazon-style invoices), or null if none or if it is a company
 }
 Amounts use dot as decimal separator. If a field is unreadable, use null.` },
   ];
@@ -124,6 +130,7 @@ Amounts use dot as decimal separator. If a field is unreadable, use null.` },
     currency: parsed.currency ?? "EUR",
     vat_breakdown: Array.isArray(parsed.vat_breakdown) ? parsed.vat_breakdown : null,
     doc_kind: parsed.doc_kind != null ? String(parsed.doc_kind) : null,
+    recipient_name: parsed.recipient_name != null ? String(parsed.recipient_name) : null,
   };
 }
 
@@ -154,6 +161,35 @@ async function applyVat(txId: string, ex: { total_ttc: number | null; vat_breakd
     amount_net: net,
     ...(singleRate != null ? { vat_rate: singleRate, vat_amount: null } : {}),
   }).eq("id", txId);
+  return true;
+}
+
+// Attribution du payer par le destinataire (1er déc 2026, demande Geoffroy) :
+// les achats Amazon partent tous de SA carte (payer = Geoffroy via l'alias
+// Card •5673), mais la commande peut être passée par Loïs. Quand la facture
+// d'un marketplace (Amazon) porte un nom de livraison qui matche un membre de
+// staff_profiles, la transaction prend son nom comme payer. Volontairement
+// limité à Amazon : sur une facture fournisseur classique, le nom du client
+// ne dit rien sur qui a payé.
+async function applyPayerFromRecipient(txId: string, ex: { vendor: string | null; recipient_name?: string | null }) {
+  const rec = (ex.recipient_name ?? "").trim();
+  if (!rec || !/amazon|amzn/i.test(ex.vendor ?? "")) return false;
+  const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+  const recN = norm(rec);
+  if (!recN || /quinta|grupo ohm|surreal/.test(recN)) return false;
+  const { data: staff } = await admin.from("staff_profiles").select("name,active");
+  const hit = (staff ?? []).filter((s: { name: string | null; active: boolean | null }) => s.active !== false && s.name)
+    .find((s: { name: string | null }) => {
+      const n = norm(String(s.name));
+      if (!n) return false;
+      const first = n.split(/\s+/)[0];
+      return recN === n || recN.includes(n) || (first.length >= 3 && recN.split(/\s+/).includes(first));
+    });
+  if (!hit?.name) return false;
+  const { data: tx } = await admin.from("fin_transactions").select("payer").eq("id", txId).maybeSingle();
+  if (!tx || (tx.payer ?? "") === hit.name) return false;
+  await admin.from("fin_transactions").update({ payer: hit.name }).eq("id", txId);
+  console.log(`[payer] tx ${txId}: "${tx.payer ?? ""}" -> "${hit.name}" (recipient "${rec}")`);
   return true;
 }
 
@@ -191,6 +227,7 @@ async function extractAndMatch(docId: string) {
   // extraction -> TVA sur la transaction, pas de matching.
   if (doc.tx_id) {
     const vatApplied = await applyVat(doc.tx_id, ex);
+    await applyPayerFromRecipient(doc.tx_id, ex);
     await admin.from("purchase_docs").update({
       ...ex, vat_breakdown: ex.vat_breakdown, status: "matched", updated_at: new Date().toISOString(),
     }).eq("id", docId);
@@ -259,6 +296,7 @@ async function runMatching(docId: string, ex: Extract) {
 
   if (autoLink) {
     const vatApplied = await applyVat(best.tx_id, ex);
+    await applyPayerFromRecipient(best.tx_id, ex);
     await admin.from("purchase_docs").update({
       ...ex, vat_breakdown: ex.vat_breakdown, tx_id: best.tx_id, candidates: cands,
       status: "matched", updated_at: new Date().toISOString(),
@@ -280,7 +318,7 @@ async function runMatching(docId: string, ex: Extract) {
 async function rematchRecent(days: number) {
   const since = new Date(Date.now() - days * 86400000).toISOString();
   const { data: docs } = await admin.from("purchase_docs")
-    .select("id,vendor,doc_date,total_ttc,nif,currency,vat_breakdown,status")
+    .select("id,vendor,doc_date,total_ttc,nif,currency,vat_breakdown,status,recipient_name")
     .is("tx_id", null)
     .in("status", ["no_match", "review"])
     .not("total_ttc", "is", null)
@@ -292,6 +330,7 @@ async function rematchRecent(days: number) {
     const res = await runMatching(d.id, {
       vendor: d.vendor, doc_date: d.doc_date, total_ttc: d.total_ttc != null ? Number(d.total_ttc) : null,
       nif: d.nif, currency: d.currency, vat_breakdown: (d.vat_breakdown as Extract["vat_breakdown"]) ?? null,
+      doc_kind: null, recipient_name: d.recipient_name ?? null,
     });
     if (res.status === "matched") { matched++; links.push({ doc_id: d.id, tx_id: (res as { linked_tx?: string }).linked_tx }); }
     else if (res.status === "review") review++;
@@ -361,9 +400,10 @@ serve(async (req) => {
 
     if (parsed.data.link) {
       const { doc_id, tx_id } = parsed.data.link;
-      const { data: doc } = await admin.from("purchase_docs").select("total_ttc,vat_breakdown").eq("id", doc_id).maybeSingle();
+      const { data: doc } = await admin.from("purchase_docs").select("total_ttc,vat_breakdown,vendor,recipient_name").eq("id", doc_id).maybeSingle();
       if (!doc) return json({ error: "Doc not found" }, 404);
       const vatApplied = await applyVat(tx_id, { total_ttc: doc.total_ttc, vat_breakdown: doc.vat_breakdown });
+      await applyPayerFromRecipient(tx_id, { vendor: doc.vendor, recipient_name: doc.recipient_name });
       await admin.from("purchase_docs").update({ tx_id, status: "matched", updated_at: new Date().toISOString() }).eq("id", doc_id);
       return json({ linked: true, vat_applied: vatApplied });
     }
