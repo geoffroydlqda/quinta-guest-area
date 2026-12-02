@@ -37,6 +37,7 @@ type Inst = {
 type Tx = {
   booking_id: string | null; amount: number; amount_net: number | null;
   kind: string; category: string | null; pnl_month: string | null; date: string;
+  amortize_months: number | null;
 };
 type TargetVals = { net_revenue?: number; rental?: number; catering?: number; extras?: number } | null;
 type Targets = Record<string, { season_start?: string; season_end?: string; net_revenue?: number; rental?: number; catering?: number; extras?: number }>;
@@ -119,20 +120,37 @@ function summarise(allBookings: Booking[], insts: Inst[], txs: Tx[], checkInById
   // mêmes règles que le P&L de l'onglet Finance / investor-report : dépenses
   // fin_transactions (kind='expense', catégorie posée), HT = amount_net sinon
   // |amount|, rattachement accrual = pnl_month, sinon check-in de l'event
-  // rattaché, sinon date bancaire. Pas de ventilation D&A ici (vue simple).
+  // rattaché, sinon date bancaire. Les dépenses immobilisées (amortize_months)
+  // SORTENT des catégories et s'étalent en linéaire : ligne « Depreciation &
+  // amortisation » = mois de `year` couverts par [achat, achat+n mois) —
+  // aligné sur l'EBITDA/EBIT de l'admin (correctif 2 déc, écart relevé par
+  // Geoffroy : v3 comptait l'immobilisation en entier l'année d'achat).
   const costByCat = new Map<string, number>();
   let costTotal = 0;
+  let depTotal = 0;
   for (const t of txs) {
     if (t.kind !== "expense" || !t.category) continue;
     const accrual = t.pnl_month ? `${t.pnl_month}-01`
       : (t.booking_id ? (checkInById.get(t.booking_id) ?? t.date) : t.date);
-    if (!String(accrual).startsWith(year)) continue;
     const v = t.amount_net != null ? Number(t.amount_net) : Math.abs(Number(t.amount));
+    if (t.amortize_months && t.amortize_months > 0) {
+      const ym = String(accrual).slice(0, 7);
+      const startIdx = Number(ym.slice(0, 4)) * 12 + (Number(ym.slice(5, 7)) - 1);
+      const yStart = Number(year) * 12;
+      const months = Math.max(0, Math.min(startIdx + t.amortize_months, yStart + 12) - Math.max(startIdx, yStart));
+      if (months > 0) depTotal += (v / t.amortize_months) * months;
+      continue;
+    }
+    if (!String(accrual).startsWith(year)) continue;
     costTotal += v;
     costByCat.set(t.category, (costByCat.get(t.category) ?? 0) + v);
   }
   const costRows = [...costByCat.entries()].sort((a, b) => b[1] - a[1])
     .map(([category, amount]) => ({ category, amount: r2(amount) }));
+  if (depTotal > 0.005) {
+    costRows.push({ category: "Depreciation & amortisation", amount: r2(depTotal) });
+    costTotal += depTotal;
+  }
 
   // 4) Revenus par mois (TTC, mois du check-in — comme le graphe du dashboard)
   const months = Array.from({ length: 12 }, (_, m) => ({
@@ -284,9 +302,11 @@ serve(async (req) => {
       admin.from("payment_installments").select("booking_id,amount_due,amount_excl_vat,category,status,due_date,discount_reason"),
       admin.from("app_settings").select("key,value").in("key", ["targets", "targets_terra"]),
       // Coûts d'exploitation (2 déc 2026) : lieu = fin_transactions.entity
-      // (null = quinta, convention FinancePage) ; equilibrio n'apparaît que
-      // dans la vue "all", comme le switcher QDA/TDP/All de l'admin.
-      admin.from("fin_transactions").select("booking_id,amount,amount_net,kind,category,entity,pnl_month,date").eq("kind", "expense").not("category", "is", null),
+      // (null = quinta, convention FinancePage). "all" = Quinta + Terra
+      // STRICTEMENT ("Both locations") — Grupo Equilíbrio est une entité à
+      // part, servie dans properties.equilibrio (correctif 2 déc : ses 57 k
+      // de coûts noyaient le Result de Both, écart relevé par Geoffroy).
+      admin.from("fin_transactions").select("booking_id,amount,amount_net,kind,category,entity,pnl_month,date,amortize_months").eq("kind", "expense").not("category", "is", null),
     ]);
     const targets: Record<string, Targets | null> = { quinta: null, terra: null };
     for (const row of settings ?? []) {
@@ -313,6 +333,8 @@ serve(async (req) => {
     const qIds = idsOf(quintaB), tIds = idsOf(terraB);
     const quintaTx = txArr.filter((t) => (t.entity ?? "quinta") === "quinta");
     const terraTx = txArr.filter((t) => t.entity === "terra");
+    const bothTx = txArr.filter((t) => (t.entity ?? "quinta") === "quinta" || t.entity === "terra");
+    const equilibrioTx = txArr.filter((t) => t.entity === "equilibrio");
     // Objectifs du business plan : quinta = app_settings.targets, terra =
     // targets_terra ; vue "all" = somme champ à champ (comme l'admin).
     const tv = (cfg: Targets | null): TargetVals => {
@@ -329,7 +351,9 @@ serve(async (req) => {
     const props: Record<string, Summary> = {
       quinta: summarise(quintaB, instArr.filter((i) => qIds.has(i.booking_id)), quintaTx, checkInById, year, todayIso, targets.quinta, tQ),
       terra: summarise(terraB, instArr.filter((i) => tIds.has(i.booking_id)), terraTx, checkInById, year, todayIso, targets.terra, tT),
-      all: summarise(all, instArr, txArr, checkInById, year, todayIso, targets.quinta, tAll),
+      all: summarise(all, instArr, bothTx, checkInById, year, todayIso, targets.quinta, tAll),
+      // Grupo Equilíbrio : coûts seulement (aucun booking/revenu dans l'outil).
+      equilibrio: summarise([], [], equilibrioTx, checkInById, year, todayIso, null, null),
     };
 
     const generatedAt = new Date().toISOString();

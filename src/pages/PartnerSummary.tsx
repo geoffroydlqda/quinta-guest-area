@@ -270,7 +270,8 @@ export default function PartnerSummary() {
               ))}
             </div>
             <p className="text-xs text-muted-foreground px-5 pb-4 -mt-1">
-              Spend by category, accrual basis — same rules as the admin P&L. Result = revenue − operating costs (indicative{loc === "all" ? "; Both includes Equilíbrio" : ""}).
+              Spend by category, accrual basis — same rules as the admin P&L (capex spread as depreciation). Result = revenue − operating costs, indicative.
+              {loc === "all" ? " Both = Quinta do Amor + Terra da Paz; Grupo Equilíbrio is reported separately in the JSON feed." : ""}
             </p>
           </section>
         )}
