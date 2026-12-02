@@ -784,6 +784,7 @@ export function FinancePage({ bookings, installments, mode = "accounting" }: {
     // Dépenses : booking lié -> mois du check-in ; sinon date de transaction
     const byCat = new Map<string, number[]>();
     let otherIncome = Array.from({ length: 12 }, () => 0);
+    let unconfirmed = 0;
     for (const t of txs) {
       if (t.kind === "other_income") {
         const oiMonth = t.pnl_month ?? t.date.slice(0, 7);
@@ -791,11 +792,19 @@ export function FinancePage({ bookings, installments, mode = "accounting" }: {
         continue;
       }
       if (t.kind !== "expense" || !t.category) continue;
-      // Immobilisées : hors EBITDA — comptées dans la ligne Amortissements
-      if (t.amortize_months && t.amortize_months > 0) continue;
       // Priorité : mois P&L forcé (facture d'un autre mois) > check-in > date
       const b = t.booking_id ? bookingById.get(t.booking_id) : null;
       const accrual = t.pnl_month ? `${t.pnl_month}-01` : (b?.check_in_date ?? t.date);
+      // Catégorie posée automatiquement (règle, suggestion) mais PAS confirmée
+      // (bouton Confirm de la file To review) : HORS P&L tant que Geoffroy
+      // n'a pas validé (2 déc 2026, demande Geoffroy) — comptée à part pour
+      // la note sous le tableau. Le P&L bouge au fil des confirmations.
+      if (!t.reviewed) {
+        if (accrual.startsWith(year)) unconfirmed += t.amount_net ?? Math.abs(t.amount);
+        continue;
+      }
+      // Immobilisées : hors EBITDA — comptées dans la ligne Amortissements
+      if (t.amortize_months && t.amortize_months > 0) continue;
       if (!accrual.startsWith(year)) continue;
       const m = Number(accrual.slice(5, 7)) - 1;
       const arr = byCat.get(t.category) ?? Array.from({ length: 12 }, () => 0);
@@ -819,7 +828,7 @@ export function FinancePage({ bookings, installments, mode = "accounting" }: {
     // (pnl_month prioritaire), à cheval sur les années. EBIT = EBITDA − D&A.
     const dep = Array.from({ length: 12 }, () => 0);
     for (const t of txs) {
-      if (t.kind !== "expense" || !t.amortize_months || t.amortize_months <= 0) continue;
+      if (t.kind !== "expense" || !t.reviewed || !t.amortize_months || t.amortize_months <= 0) continue;
       const start = t.pnl_month ?? t.date.slice(0, 7);
       const sy = Number(start.slice(0, 4)), sm = Number(start.slice(5, 7)) - 1;
       const share = (t.amount_net ?? Math.abs(t.amount)) / t.amortize_months;
@@ -829,7 +838,7 @@ export function FinancePage({ bookings, installments, mode = "accounting" }: {
       }
     }
     const ebit = Array.from({ length: 12 }, (_, m) => ebitda[m] - dep[m]);
-    return { revEvents, revBar, revRows, totalRev, otherIncome, byCat, totalExp, totalVar, totalFix, grossMargin, ebitda, dep, ebit };
+    return { revEvents, revBar, revRows, totalRev, otherIncome, byCat, totalExp, totalVar, totalFix, grossMargin, ebitda, dep, ebit, unconfirmed };
   }, [txs, installments, bookingById, year]);
 
   const cash = useMemo(() => {
@@ -1041,7 +1050,9 @@ export function FinancePage({ bookings, installments, mode = "accounting" }: {
         continue;
       }
       if (t.kind !== "expense" || !t.category) continue;
-      // Immobilisées : hors EBITDA (mêmes règles que l'onglet P&L)
+      // Non confirmée (file To review) ou immobilisée : hors EBITDA (mêmes
+      // règles que l'onglet P&L — 2 déc 2026)
+      if (!t.reviewed) continue;
       if (t.amortize_months && t.amortize_months > 0) continue;
       const b = t.booking_id ? bookingById.get(t.booking_id) : null;
       const accrual = t.pnl_month ? `${t.pnl_month}-01` : (b?.check_in_date ?? t.date);
@@ -2105,6 +2116,11 @@ export function FinancePage({ bookings, installments, mode = "accounting" }: {
               )}
             </tbody>
           </table>
+          {pnl.unconfirmed > 0.005 && (
+            <p className="text-xs text-muted-foreground mt-3">
+              ⏳ {fmt0(pnl.unconfirmed)} of auto-categorised expenses are awaiting confirmation in the To review queue (Accounting → Transactions) — excluded from this P&L, the investor update and the partner feed until confirmed.
+            </p>
+          )}
           {pnl.byCat.size === 0 && (
             <p className="text-sm text-muted-foreground italic mt-4">No categorised expenses yet — import your Revolut CSV in the Transactions tab.</p>
           )}

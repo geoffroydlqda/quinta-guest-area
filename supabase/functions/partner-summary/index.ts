@@ -37,7 +37,7 @@ type Inst = {
 type Tx = {
   booking_id: string | null; amount: number; amount_net: number | null;
   kind: string; category: string | null; pnl_month: string | null; date: string;
-  amortize_months: number | null;
+  amortize_months: number | null; reviewed: boolean | null;
 };
 type TargetVals = { net_revenue?: number; rental?: number; catering?: number; extras?: number } | null;
 type Targets = Record<string, { season_start?: string; season_end?: string; net_revenue?: number; rental?: number; catering?: number; extras?: number }>;
@@ -130,6 +130,10 @@ function summarise(allBookings: Booking[], insts: Inst[], txs: Tx[], checkInById
   let depTotal = 0;
   for (const t of txs) {
     if (t.kind !== "expense" || !t.category) continue;
+    // Catégorie auto non confirmée (file To review de l'admin) : hors coûts
+    // tant que Geoffroy n'a pas cliqué Confirm (v5, 2 déc 2026 — mêmes
+    // règles que le P&L admin et l'investor update).
+    if (!t.reviewed) continue;
     const accrual = t.pnl_month ? `${t.pnl_month}-01`
       : (t.booking_id ? (checkInById.get(t.booking_id) ?? t.date) : t.date);
     const v = t.amount_net != null ? Number(t.amount_net) : Math.abs(Number(t.amount));
@@ -306,7 +310,7 @@ serve(async (req) => {
       // STRICTEMENT ("Both locations") — Grupo Equilíbrio est une entité à
       // part, servie dans properties.equilibrio (correctif 2 déc : ses 57 k
       // de coûts noyaient le Result de Both, écart relevé par Geoffroy).
-      admin.from("fin_transactions").select("booking_id,amount,amount_net,kind,category,entity,pnl_month,date,amortize_months").eq("kind", "expense").not("category", "is", null),
+      admin.from("fin_transactions").select("booking_id,amount,amount_net,kind,category,entity,pnl_month,date,amortize_months,reviewed").eq("kind", "expense").not("category", "is", null),
     ]);
     const targets: Record<string, Targets | null> = { quinta: null, terra: null };
     for (const row of settings ?? []) {

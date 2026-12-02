@@ -63,7 +63,7 @@ serve(async (req) => {
     if (!expected || !token || token !== expected) return json({ error: "Invalid link" }, 403);
 
     const [{ data: txs }, { data: insts }, { data: bookings }] = await Promise.all([
-      admin.from("fin_transactions").select("date,amount,amount_net,kind,category,booking_id,pnl_month,notes,source"),
+      admin.from("fin_transactions").select("date,amount,amount_net,kind,category,booking_id,pnl_month,notes,source,reviewed"),
       admin.from("payment_installments").select("booking_id,amount_due,amount_excl_vat,category,status,is_cash,paid_on,due_date"),
       admin.from("bookings").select("id,check_in_date,event_type,is_test,rental_discount"),
     ]);
@@ -124,6 +124,9 @@ serve(async (req) => {
         continue;
       }
       if (t.kind !== "expense" || !t.category) continue;
+      // Catégorie auto non confirmée (file To review) : hors P&L tant que
+      // l'admin n'a pas cliqué Confirm (2 déc 2026, mêmes règles que l'admin).
+      if (!t.reviewed) continue;
       const b = t.booking_id ? real.get(t.booking_id) : null;
       const accrual = t.pnl_month ? `${t.pnl_month}-01` : (b?.check_in_date ?? t.date);
       if (!String(accrual).startsWith(year)) continue;
