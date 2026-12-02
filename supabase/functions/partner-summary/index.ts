@@ -34,14 +34,19 @@ type Inst = {
   category: string | null; status: string; due_date: string | null;
   discount_reason: string | null;
 };
-type Targets = Record<string, { season_start?: string; season_end?: string }>;
+type Tx = {
+  booking_id: string | null; amount: number; amount_net: number | null;
+  kind: string; category: string | null; pnl_month: string | null; date: string;
+};
+type TargetVals = { net_revenue?: number; rental?: number; catering?: number; extras?: number } | null;
+type Targets = Record<string, { season_start?: string; season_end?: string; net_revenue?: number; rental?: number; catering?: number; extras?: number }>;
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const instHt = (i: Inst) => i.amount_excl_vat != null
   ? Number(i.amount_excl_vat)
   : Number(i.amount_due || 0) / (i.category === "catering" ? 1.13 : 1.23);
 
-function summarise(allBookings: Booking[], insts: Inst[], year: string, todayIso: string, targets: Targets | null) {
+function summarise(allBookings: Booking[], insts: Inst[], txs: Tx[], checkInById: Map<string, string | null>, year: string, todayIso: string, targets: Targets | null, targetVals: TargetVals) {
   const fin = new Map(allBookings.filter((b) => !b.is_test).map((b) => [b.id, b]));
   const active = allBookings.filter((b) => !b.is_test && !b.cancelled_at);
   // Une échéance compte si son booking est actif, ou payée sur un annulé.
@@ -110,6 +115,25 @@ function summarise(allBookings: Booking[], insts: Inst[], year: string, todayIso
     if (d >= s && d < e && !occupied.has(iso)) turnaround.add(iso);
   }
 
+  // 3bis) Coûts d'exploitation HT par catégorie (2 déc 2026, demande Tommy) —
+  // mêmes règles que le P&L de l'onglet Finance / investor-report : dépenses
+  // fin_transactions (kind='expense', catégorie posée), HT = amount_net sinon
+  // |amount|, rattachement accrual = pnl_month, sinon check-in de l'event
+  // rattaché, sinon date bancaire. Pas de ventilation D&A ici (vue simple).
+  const costByCat = new Map<string, number>();
+  let costTotal = 0;
+  for (const t of txs) {
+    if (t.kind !== "expense" || !t.category) continue;
+    const accrual = t.pnl_month ? `${t.pnl_month}-01`
+      : (t.booking_id ? (checkInById.get(t.booking_id) ?? t.date) : t.date);
+    if (!String(accrual).startsWith(year)) continue;
+    const v = t.amount_net != null ? Number(t.amount_net) : Math.abs(Number(t.amount));
+    costTotal += v;
+    costByCat.set(t.category, (costByCat.get(t.category) ?? 0) + v);
+  }
+  const costRows = [...costByCat.entries()].sort((a, b) => b[1] - a[1])
+    .map(([category, amount]) => ({ category, amount: r2(amount) }));
+
   // 4) Revenus par mois (TTC, mois du check-in — comme le graphe du dashboard)
   const months = Array.from({ length: 12 }, (_, m) => ({
     month: `${year}-${String(m + 1).padStart(2, "0")}`,
@@ -132,6 +156,17 @@ function summarise(allBookings: Booking[], insts: Inst[], year: string, todayIso
       extras: r2(rev.extras), bar: r2(rev.bar), service_credits: r2(rev.service_credits),
       cancellation_refunds: r2(rev.cancellation_refunds),
     },
+    // Objectifs HT du business plan (app_settings targets/targets_terra) —
+    // null si aucun objectif posé pour ce lieu/cette année.
+    targets_excl_vat: targetVals ? {
+      net_revenue: targetVals.net_revenue ?? null, rental: targetVals.rental ?? null,
+      catering: targetVals.catering ?? null, extras: targetVals.extras ?? null,
+    } : null,
+    costs_excl_vat: {
+      total: r2(costTotal),
+      by_category: costRows,
+    },
+    result_excl_vat: r2(revTotal - costTotal),
     payments_incl_vat: {
       contracted: r2(contracted), collected: r2(collected), outstanding: r2(outstanding),
       overdue: { amount: r2(overdueYear.reduce((x, i) => x + Number(i.amount_due || 0), 0)), count: overdueYear.length },
@@ -169,6 +204,12 @@ function htmlPage(year: string, years: string[], key: string, props: Record<stri
           <tr><td>Bar</td><td>${fmtEur(d.revenue_excl_vat.bar)}</td></tr>
           <tr><td>Service credits</td><td>${fmtEur(d.revenue_excl_vat.service_credits)}</td></tr>
           <tr><td>Cancellation refunds</td><td>${fmtEur(d.revenue_excl_vat.cancellation_refunds)}</td></tr>
+          ${d.targets_excl_vat?.net_revenue != null ? `<tr><td>Target (net revenue)</td><td>${fmtEur(d.targets_excl_vat.net_revenue)}</td></tr>` : ""}
+        </table></div>
+      <div class="card"><div class="lbl">Operating costs · excl. VAT</div><div class="big">${fmtEur(d.costs_excl_vat.total)}</div>
+        <table class="mini">
+          ${d.costs_excl_vat.by_category.slice(0, 10).map((c) => `<tr><td>${esc(c.category)}</td><td>${fmtEur(c.amount)}</td></tr>`).join("")}
+          <tr><td><b>Result (rev − costs)</b></td><td><b>${fmtEur(d.result_excl_vat)}</b></td></tr>
         </table></div>
       <div class="card"><div class="lbl">Collected · incl. VAT</div><div class="big">${fmtEur(d.payments_incl_vat.collected)}</div>
         <table class="mini">
@@ -238,10 +279,14 @@ serve(async (req) => {
     const expected = (share?.value as { token?: string } | null)?.token;
     if (!expected || !key || key !== expected) return json({ error: "Invalid key" }, 403);
 
-    const [{ data: bookings }, { data: insts }, { data: settings }] = await Promise.all([
+    const [{ data: bookings }, { data: insts }, { data: settings }, { data: txsRaw }] = await Promise.all([
       admin.from("bookings").select("id,property,check_in_date,check_out_date,guest_count,event_type,is_test,cancelled_at"),
       admin.from("payment_installments").select("booking_id,amount_due,amount_excl_vat,category,status,due_date,discount_reason"),
       admin.from("app_settings").select("key,value").in("key", ["targets", "targets_terra"]),
+      // Coûts d'exploitation (2 déc 2026) : lieu = fin_transactions.entity
+      // (null = quinta, convention FinancePage) ; equilibrio n'apparaît que
+      // dans la vue "all", comme le switcher QDA/TDP/All de l'admin.
+      admin.from("fin_transactions").select("booking_id,amount,amount_net,kind,category,entity,pnl_month,date").eq("kind", "expense").not("category", "is", null),
     ]);
     const targets: Record<string, Targets | null> = { quinta: null, terra: null };
     for (const row of settings ?? []) {
@@ -260,14 +305,31 @@ serve(async (req) => {
     const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Lisbon" }).format(new Date());
 
     const instArr = (insts ?? []) as Inst[];
+    const txArr = (txsRaw ?? []) as (Tx & { entity: string | null })[];
+    const checkInById = new Map<string, string | null>(all.map((b) => [b.id, b.check_in_date]));
     const quintaB = all.filter((b) => prop(b) === "quinta");
     const terraB = all.filter((b) => prop(b) === "terra");
     const idsOf = (bs: Booking[]) => new Set(bs.map((b) => b.id));
     const qIds = idsOf(quintaB), tIds = idsOf(terraB);
+    const quintaTx = txArr.filter((t) => (t.entity ?? "quinta") === "quinta");
+    const terraTx = txArr.filter((t) => t.entity === "terra");
+    // Objectifs du business plan : quinta = app_settings.targets, terra =
+    // targets_terra ; vue "all" = somme champ à champ (comme l'admin).
+    const tv = (cfg: Targets | null): TargetVals => {
+      const y = cfg?.[year];
+      if (!y || (y.net_revenue == null && y.rental == null && y.catering == null && y.extras == null)) return null;
+      return { net_revenue: y.net_revenue, rental: y.rental, catering: y.catering, extras: y.extras };
+    };
+    const tQ = tv(targets.quinta), tT = tv(targets.terra);
+    const sumT = (a?: number, b?: number) => (a == null && b == null) ? undefined : (a ?? 0) + (b ?? 0);
+    const tAll: TargetVals = (tQ || tT) ? {
+      net_revenue: sumT(tQ?.net_revenue, tT?.net_revenue), rental: sumT(tQ?.rental, tT?.rental),
+      catering: sumT(tQ?.catering, tT?.catering), extras: sumT(tQ?.extras, tT?.extras),
+    } : null;
     const props: Record<string, Summary> = {
-      quinta: summarise(quintaB, instArr.filter((i) => qIds.has(i.booking_id)), year, todayIso, targets.quinta),
-      terra: summarise(terraB, instArr.filter((i) => tIds.has(i.booking_id)), year, todayIso, targets.terra),
-      all: summarise(all, instArr, year, todayIso, targets.quinta),
+      quinta: summarise(quintaB, instArr.filter((i) => qIds.has(i.booking_id)), quintaTx, checkInById, year, todayIso, targets.quinta, tQ),
+      terra: summarise(terraB, instArr.filter((i) => tIds.has(i.booking_id)), terraTx, checkInById, year, todayIso, targets.terra, tT),
+      all: summarise(all, instArr, txArr, checkInById, year, todayIso, targets.quinta, tAll),
     };
 
     const generatedAt = new Date().toISOString();

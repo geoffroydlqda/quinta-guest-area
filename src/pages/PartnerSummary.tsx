@@ -18,8 +18,12 @@ import { supabase } from "@/integrations/supabase/client";
 import { CalendarDays, Euro, Info, Loader2, MapPin, TrendingUp, Users } from "lucide-react";
 
 type Split = { total: number; rental: number; catering: number; extras: number; bar: number; service_credits: number; cancellation_refunds: number };
+type TargetVals = { net_revenue: number | null; rental: number | null; catering: number | null; extras: number | null } | null;
 type PropSummary = {
   revenue_excl_vat: Split;
+  targets_excl_vat?: TargetVals;
+  costs_excl_vat?: { total: number; by_category: { category: string; amount: number }[] };
+  result_excl_vat?: number;
   payments_incl_vat: {
     contracted: number; collected: number; outstanding: number;
     overdue: { amount: number; count: number };
@@ -72,7 +76,7 @@ function Label({ children }: { children: ReactNode }) {
   return <div className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground font-medium">{children}</div>;
 }
 
-function Row({ dot, label, value, strong, hint }: { dot?: string; label: string; value: ReactNode; strong?: boolean; hint?: string }) {
+function Row({ dot, label, value, strong, hint, target }: { dot?: string; label: string; value: ReactNode; strong?: boolean; hint?: string; target?: number | null }) {
   return (
     <div className="flex items-center gap-2 text-sm py-[3px]">
       {dot ? <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: dot }} />
@@ -88,7 +92,10 @@ function Row({ dot, label, value, strong, hint }: { dot?: string; label: string;
           </span>
         )}
       </span>
-      <span className={`tabular-nums ${strong ? "font-semibold" : ""}`}>{value}</span>
+      <span className={`tabular-nums ${strong ? "font-semibold" : ""}`}>
+        {value}
+        {target != null && <span className="text-xs text-muted-foreground"> / {fmt0(target)}</span>}
+      </span>
     </div>
   );
 }
@@ -123,6 +130,14 @@ export default function PartnerSummary() {
     { key: "bar", label: "Bar", v: rev.bar },
   ] as const;
   const posTotal = segs.reduce((s, x) => s + Math.max(0, x.v), 0);
+  const targets = d.targets_excl_vat ?? null;
+  const targetByKey: Record<string, number | null> = {
+    rental: targets?.rental ?? null, catering: targets?.catering ?? null,
+    extras: targets?.extras ?? null, bar: null,
+  };
+  const costs = d.costs_excl_vat ?? { total: 0, by_category: [] };
+  const result = d.result_excl_vat ?? (rev.total - costs.total);
+  const maxCost = Math.max(1, ...costs.by_category.map((c) => c.amount));
   const collectedPct = pay.contracted > 0 ? Math.min(100, (pay.collected / pay.contracted) * 100) : 0;
   const maxMonth = Math.max(1, ...d.revenue_by_month_incl_vat.map((m) => m.total));
 
@@ -157,6 +172,11 @@ export default function PartnerSummary() {
               <span className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-[#EAF6DF] text-[#679E3F]"><Euro className="w-4 h-4" /></span>
             </div>
             <div className="text-[28px] leading-9 font-bold tabular-nums mt-1">{fmt0(rev.total)}</div>
+            {targets?.net_revenue != null && targets.net_revenue > 0 && (
+              <div className="text-xs text-muted-foreground mt-0.5">
+                {Math.round((rev.total / targets.net_revenue) * 100)}% of {fmt0(targets.net_revenue)} target
+              </div>
+            )}
             {posTotal > 0 && (
               <div className="mt-3 mb-2 h-2 flex gap-[2px] rounded-full overflow-hidden">
                 {segs.filter((s) => s.v > 0).map((s) => (
@@ -165,7 +185,7 @@ export default function PartnerSummary() {
               </div>
             )}
             <div className="mt-1">
-              {segs.map((s) => <Row key={s.key} dot={CAT_COLORS[s.key]} label={s.label} value={fmt0(s.v)} />)}
+              {segs.map((s) => <Row key={s.key} dot={CAT_COLORS[s.key]} label={s.label} value={fmt0(s.v)} target={targetByKey[s.key]} />)}
               {Math.abs(rev.service_credits) > 0.005 && (
                 <Row label="Service credits" hint="Goodwill reductions granted after the stay for service issues — they reduce net revenue."
                   value={<span className="text-destructive">{fmt0(rev.service_credits)}</span>} />
@@ -224,6 +244,36 @@ export default function PartnerSummary() {
             </div>
           </section>
         </div>
+
+        {/* ---- Operating costs (P&L côté dépenses, demande Tommy 2 déc) ---- */}
+        {costs.by_category.length > 0 && (
+          <section className="rounded-2xl bg-card border border-border/60 shadow-sm overflow-hidden">
+            <div className="flex items-baseline justify-between gap-2 px-5 pt-4 pb-2 flex-wrap">
+              <Label>Operating costs {data.year} · excl. VAT</Label>
+              <div className="flex items-baseline gap-4 text-sm">
+                <span><span className="text-muted-foreground">Total </span><b className="tabular-nums">{fmt0(costs.total)}</b></span>
+                <span>
+                  <span className="text-muted-foreground">Result </span>
+                  <b className={`tabular-nums ${result >= 0 ? "text-[#35532A]" : "text-destructive"}`}>{fmt0(result)}</b>
+                </span>
+              </div>
+            </div>
+            <div className="px-5 pb-4">
+              {costs.by_category.map((c) => (
+                <div key={c.category} className="flex items-center gap-3 py-[3px] text-sm border-t border-border/40 first:border-0">
+                  <span className="text-muted-foreground w-64 shrink-0 truncate" title={c.category}>{c.category}</span>
+                  <span className="flex-1 h-2.5 rounded-sm overflow-hidden">
+                    <span className="block h-full rounded-sm bg-[#D98E73]" style={{ width: `${(c.amount / maxCost) * 100}%`, minWidth: c.amount > 0 ? 3 : 0 }} />
+                  </span>
+                  <span className="tabular-nums whitespace-nowrap">{fmt0(c.amount)}</span>
+                </div>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground px-5 pb-4 -mt-1">
+              Spend by category, accrual basis — same rules as the admin P&L. Result = revenue − operating costs (indicative{loc === "all" ? "; Both includes Equilíbrio" : ""}).
+            </p>
+          </section>
+        )}
 
         {/* ---- Revenue by month ---- */}
         <section className="rounded-2xl bg-card border border-border/60 shadow-sm overflow-hidden">
