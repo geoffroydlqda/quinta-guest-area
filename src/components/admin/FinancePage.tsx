@@ -1325,10 +1325,17 @@ export function FinancePage({ bookings, installments, mode = "accounting" }: {
     }
     return arr;
   }, [txs, filter, noReceiptCardsOnly, monthFilter, eventFilter, catFilter, payerFilter, search, bookingById, docsByTx, amountSort]);
-  // Options du filtre Payer (en-tête du tableau) : tous les payeurs connus, par fréquence
+  // Options du filtre Payer (en-tête du tableau) : payeurs des SORTIES
+  // uniquement (2 déc 2026, demande Geoffroy) — le payer sert à catégoriser
+  // les dépenses ; les entrées (payouts Stripe enrichis avec l'email du
+  // guest, etc.) sont catégorisées au niveau des bookings et n'ont rien à
+  // faire dans cette liste.
   const payerOptions = useMemo(() => {
     const m = new Map<string, number>();
-    for (const t of txs) { const k = t.payer || NO_PAYER; m.set(k, (m.get(k) ?? 0) + 1); }
+    for (const t of txs) {
+      if (t.amount >= 0) continue;
+      const k = t.payer || NO_PAYER; m.set(k, (m.get(k) ?? 0) + 1);
+    }
     return [...m.entries()].map(([value, count]) => ({ value, count }))
       .sort((a, b) => (a.value === NO_PAYER ? 1 : b.value === NO_PAYER ? -1 : b.count - a.count));
   }, [txs]);
