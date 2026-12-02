@@ -545,15 +545,19 @@ export function FinancePage({ bookings, installments, mode = "accounting" }: {
 
   // ---- Payer éditable (1er déc 2026, demande Geoffroy) ---------------------
   // La carte est à son nom, mais une commande (Amazon…) peut être passée par
-  // Loïs : clic sur le payer -> input, pour la mettre au bon nom. Le trigger
-  // fin_tx_payer_alias normalise les graphies connues.
-  const [payerEdit, setPayerEdit] = useState<{ id: string; value: string } | null>(null);
-  const savePayerEdit = async (t: FinTx) => {
-    if (!payerEdit || payerEdit.id !== t.id) return;
-    const v = payerEdit.value.trim();
+  // Loïs : clic sur le payer -> DROPDOWN des payeurs connus (2 déc 2026 —
+  // remplace l'input texte ; « Other… » garde la saisie libre pour un nouveau
+  // nom). Le trigger fin_tx_payer_alias normalise les graphies connues.
+  const [payerEdit, setPayerEdit] = useState<{ id: string; value: string; custom?: boolean } | null>(null);
+  const savePayer = async (t: FinTx, raw: string) => {
     setPayerEdit(null);
+    const v = raw.trim();
     if ((t.payer ?? "") === v) return;
     await patch(t.id, { payer: v || null });
+  };
+  const savePayerEdit = async (t: FinTx) => {
+    if (!payerEdit || payerEdit.id !== t.id) return;
+    await savePayer(t, payerEdit.value);
   };
 
   const categorize = async (t: FinTx, category: string, vatOverride?: number) => {
@@ -1631,12 +1635,34 @@ export function FinancePage({ bookings, installments, mode = "accounting" }: {
                         {t.source === "split" && <span className="text-[10px] font-medium text-[#7C3AED]">↳ part</span>}</td>
                       <td className="px-3 py-2 max-w-[110px]">
                         {payerEdit?.id === t.id ? (
-                          <input autoFocus
-                            className="h-7 w-full rounded-md border border-input bg-background px-1 text-[11px]"
-                            value={payerEdit.value}
-                            onChange={(e) => setPayerEdit({ id: t.id, value: e.target.value })}
-                            onKeyDown={(e) => { if (e.key === "Enter") savePayerEdit(t); if (e.key === "Escape") setPayerEdit(null); }}
-                            onBlur={() => savePayerEdit(t)} />
+                          payerEdit.custom ? (
+                            <input autoFocus placeholder="New payer…"
+                              className="h-7 w-full rounded-md border border-input bg-background px-1 text-[11px]"
+                              value={payerEdit.value}
+                              onChange={(e) => setPayerEdit({ id: t.id, value: e.target.value, custom: true })}
+                              onKeyDown={(e) => { if (e.key === "Enter") savePayerEdit(t); if (e.key === "Escape") setPayerEdit(null); }}
+                              onBlur={() => savePayerEdit(t)} />
+                          ) : (
+                            <select autoFocus
+                              className="h-7 w-full rounded-md border border-input bg-background px-1 text-[11px]"
+                              value={t.payer ?? ""}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                if (v === "__other__") setPayerEdit({ id: t.id, value: "", custom: true });
+                                else savePayer(t, v);
+                              }}
+                              onKeyDown={(e) => { if (e.key === "Escape") setPayerEdit(null); }}
+                              onBlur={() => setPayerEdit((p) => (p?.id === t.id && !p.custom ? null : p))}>
+                              <option value="">— no payer</option>
+                              {payerOptions.filter((p) => p.value !== NO_PAYER).map((p) => (
+                                <option key={p.value} value={p.value}>{p.value}</option>
+                              ))}
+                              {t.payer && !payerOptions.some((p) => p.value === t.payer) && (
+                                <option value={t.payer}>{t.payer}</option>
+                              )}
+                              <option value="__other__">Other…</option>
+                            </select>
+                          )
                         ) : t.payer ? (
                           <button type="button" className="block max-w-full truncate text-left text-[11px] text-muted-foreground hover:underline decoration-dotted underline-offset-2"
                             title={`${t.payer} — click to edit`}
