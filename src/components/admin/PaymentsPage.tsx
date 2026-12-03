@@ -256,8 +256,17 @@ export function PaymentsPage({
       .from("payment_installments")
       .update({ status: paid ? "paid" : "pending", paid_on: paid ? new Date().toISOString().slice(0, 10) : null })
       .eq("id", r.inst.id);
-    if (error) toast({ title: "Failed", description: error.message, variant: "destructive" });
-    else onReload();
+    if (error) { toast({ title: "Failed", description: error.message, variant: "destructive" }); return; }
+    onReload();
+    // Marquer payé à la main ne déclenche AUCUN automatisme (convention) :
+    // on PROPOSE la confirmation (3 déc 2026, demande Geoffroy). Un OK ouvre
+    // la fenêtre d'envoi habituelle (✉️, éditable) — rien ne part sans le
+    // clic Send. Exclus : internes, discounts, annulés, montants négatifs.
+    if (paid && !r.isInternal && r.inst.category !== "discount" && Number(r.inst.amount_due) > 0
+      && !(r.booking as { cancelled_at?: string | null }).cancelled_at
+      && window.confirm(`Marked as paid.\n\nOpen the payment confirmation email for ${r.booking.email}?\nNothing is sent until you review it and press Send.`)) {
+      setEmailTarget({ inst: { ...r.inst, status: "paid" }, booking: r.booking, kind: "confirmation" });
+    }
   };
 
   const editLink = async (r: Row) => {
