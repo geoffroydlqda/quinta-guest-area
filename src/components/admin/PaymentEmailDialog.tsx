@@ -44,11 +44,13 @@ function stayRange(checkIn?: string | null, checkOut?: string | null): string | 
   const a = new Date(`${checkIn}T12:00:00`);
   const b = new Date(`${checkOut}T12:00:00`);
   if (isNaN(a.getTime()) || isNaN(b.getTime())) return null;
-  const mA = a.toLocaleDateString("en-GB", { month: "long" });
-  const mB = b.toLocaleDateString("en-GB", { month: "long" });
-  return mA === mB
-    ? `${mA} ${a.getDate()} to ${b.getDate()}`
-    : `${mA} ${a.getDate()} to ${mB} ${b.getDate()}`;
+  // Format demandé par Geoffroy (3 déc 2026) : jour de la semaine + année,
+  // ex. "Sunday 24 October to Friday 29 October 2027" (année répétée
+  // seulement si le séjour chevauche deux années).
+  const day = (d: Date) => `${d.toLocaleDateString("en-GB", { weekday: "long" })} ${d.getDate()} ${d.toLocaleDateString("en-GB", { month: "long" })}`;
+  return a.getFullYear() === b.getFullYear()
+    ? `${day(a)} to ${day(b)} ${b.getFullYear()}`
+    : `${day(a)} ${a.getFullYear()} to ${day(b)} ${b.getFullYear()}`;
 }
 
 // Date d'échéance côté guest : nom du mois en toutes lettres (lisible US + EU).
@@ -79,6 +81,10 @@ export function requestTemplateVars(booking: EmailBooking, inst: EmailInstallmen
     : renderTemplate(S("payment_intro_single"), {
       ordinal: ordinalWord(ordinal),
       and_final: isLast ? " and final" : "",
+      // "your deposit" pour le 1er paiement d'un échéancier, sinon le rang.
+      payment_name: ordinal === 1
+        ? (isLast ? "your stay" : "your deposit")
+        : `the ${ordinalWord(ordinal)}${isLast ? " and final" : ""} payment for your stay`,
     });
   // "is getting close" n'a de sens que pour le 2e paiement / solde (70 %) —
   // pour le 1er (acompte, souvent des mois avant), on confirme le séjour.

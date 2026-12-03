@@ -33,21 +33,19 @@ export type ManualTemplate = {
 
 export const DEFAULT_TEMPLATES: Record<ManualTemplateKey, ManualTemplate> = {
   payment_request: {
-    subject: "Your stay at Quinta do Amor — {{payment_or_final}}",
+    subject: "Your stay at Quinta do Amor 🌿",
     body_top:
 `Hi {{first_name}},
 
-I hope you're doing well!
-
-{{stay_line}}
+{{stay_line}}.
 
 {{payment_intro}}`,
     body_bottom:
-`Your invoice will arrive in your inbox as soon as the payment comes through.
+`We'll hold your dates for 7 days to give you time to make the payment. Your booking is confirmed as soon as the payment comes through, and your invoice will follow by email.
 
-If anything feels unclear, just reply to this email, I'm happy to help.
+If anything feels unclear, just let me know.
 
-Looking forward to welcoming you soon.
+Looking forward to welcoming you at Quinta do Amor!
 
 Warmly,
 Geo`,
@@ -176,19 +174,20 @@ export const SNIPPETS: Record<string, SnippetDef> = {
     label: "Stay line — first payment",
     note: "Becomes {{stay_line}} in the FIRST payment request. If the booking has no dates yet, \"from {{stay_range}}\" is dropped.",
     text: "We're happy to confirm your stay at Quinta do Amor from {{stay_range}}",
-    vars: [{ name: "stay_range", example: "June 4 to 10" }],
+    vars: [{ name: "stay_range", example: "Sunday 24 October to Friday 29 October 2027" }],
   },
   stay_line_followup: {
     label: "Stay line — follow-up payments",
     note: "Becomes {{stay_line}} in the 2nd-and-later payment requests.",
     text: "Your stay at Quinta do Amor from {{stay_range}} is getting close",
-    vars: [{ name: "stay_range", example: "June 4 to 10" }],
+    vars: [{ name: "stay_range", example: "Sunday 24 October to Friday 29 October 2027" }],
   },
   payment_intro_single: {
     label: "Payment intro — single payment",
     note: "Becomes {{payment_intro}} when one installment is requested.",
-    text: "Here's the link for the {{ordinal}}{{and_final}} payment for your stay:",
+    text: "Here's the payment link for {{payment_name}}:",
     vars: [
+      { name: "payment_name", example: "your deposit" },
       { name: "ordinal", example: "second" },
       { name: "and_final", example: " and final" },
     ],
@@ -305,7 +304,7 @@ export type TemplateVarHelp = { name: string; hint: string; example: string };
 
 const REQUEST_VARS: TemplateVarHelp[] = [
   { name: "first_name", hint: "guest first name (\"there\" fallback)", example: "Alex" },
-  { name: "stay_line", hint: "editable phrase (see Phrases below): confirm on the 1st payment, \"getting close\" on later ones", example: "We're happy to confirm your stay at Quinta do Amor from June 4 to 10" },
+  { name: "stay_line", hint: "editable phrase (see Phrases below): confirm on the 1st payment, \"getting close\" on later ones", example: "We're happy to confirm your stay at Quinta do Amor from Sunday 24 October to Friday 29 October 2027" },
   { name: "payment_intro", hint: "editable phrase (see Phrases below): single link or grouped recap", example: "Here's the link for the second and final payment for your stay:" },
   { name: "amount", hint: "total of the requested payment(s)", example: "€4,170.00" },
   { name: "payment_or_final", hint: "\"payment\" or \"final payment\"", example: "final payment" },
