@@ -31,6 +31,7 @@ type PropSummary = {
   };
   events: { total: number; by_type: Record<string, number>; guests_expected: number; cancelled: number };
   occupancy: { season_start: string; season_end: string; season_nights_total: number; nights_occupied: number; pct: number; pct_incl_turnaround: number };
+  returning_clients?: { vs_year: string; events_total: number; events_recurring: number; events_pct: number; nights_total: number; nights_recurring: number; nights_pct: number } | null;
   revenue_by_month_incl_vat: { month: string; rental: number; catering: number; extras: number; bar: number; total: number; collected: number }[];
 };
 type Payload = { generated_at: string; year: string; years: string[]; properties: Record<string, PropSummary> };
@@ -242,6 +243,19 @@ export default function PartnerSummary() {
                 {d.occupancy.nights_occupied}/{d.occupancy.season_nights_total} nights · {Math.round(d.occupancy.pct_incl_turnaround)}% incl. turnaround
               </div>
             </div>
+            {/* Clients récurrents (4 déc 2026, demande Geoffroy) : % de nuits
+                venant d'organisateurs déjà venus l'année précédente. */}
+            {d.returning_clients && (
+              <div className="mt-3 pt-3 border-t border-border/60">
+                <div className="flex items-baseline justify-between text-sm">
+                  <span className="text-muted-foreground">Returning clients</span>
+                  <span className="tabular-nums font-semibold">{Math.round(d.returning_clients.nights_pct)}%</span>
+                </div>
+                <div className="text-xs text-muted-foreground mt-1">
+                  of booked nights from organisers who already hosted in {d.returning_clients.vs_year} · {Math.round(d.returning_clients.events_pct)}% of events ({d.returning_clients.events_recurring}/{d.returning_clients.events_total})
+                </div>
+              </div>
+            )}
           </section>
         </div>
 

@@ -1649,6 +1649,34 @@ function DashboardView({
     return { total: ofYear.length, rows, guests, cancelled };
   }, [bookings, data, year]);
 
+  // Clients récurrents (4 déc 2026, demande Geoffroy) : part des NUITS de
+  // l'année venant d'organisateurs qui avaient déjà un événement l'année
+  // précédente (métrique principale — les events varient trop en taille),
+  // % d'events en lecture secondaire. Organisateur = client_id, repli email.
+  // Hors in-house (événements internes) et bookings internal+.
+  const returningStats = useMemo(() => {
+    const prevYear = String(Number(year) - 1);
+    const orgOf = (b: BookingRow) => b.client_id ?? b.email.toLowerCase().trim();
+    const eligible = (b: BookingRow) =>
+      !!b.check_in_date && !!b.check_out_date
+      && (((b.event_type ?? "retreat") || "retreat") !== "in_house")
+      && !b.email.toLowerCase().startsWith("internal+");
+    const prevOrgs = new Set(bookings.filter((b) => eligible(b) && b.check_in_date!.startsWith(prevYear)).map(orgOf));
+    if (!prevOrgs.size) return null;
+    let events = 0, nights = 0, recEvents = 0, recNights = 0;
+    for (const b of bookings) {
+      if (!eligible(b) || !b.check_in_date!.startsWith(year)) continue;
+      const n = Math.max(1, Math.round((new Date(`${b.check_out_date}T12:00:00Z`).getTime() - new Date(`${b.check_in_date}T12:00:00Z`).getTime()) / 86400000));
+      events += 1; nights += n;
+      if (prevOrgs.has(orgOf(b))) { recEvents += 1; recNights += n; }
+    }
+    if (!events) return null;
+    return {
+      prevYear, events, nights, recEvents, recNights,
+      pctNights: (recNights / nights) * 100, pctEvents: (recEvents / events) * 100,
+    };
+  }, [bookings, year]);
+
   // Comparaison à l'année précédente (demande Geoffroy, 23 nov 2026) :
   // petit +x% / −x% sur Revenue, Occupancy et Events quand l'année d'avant a
   // des données. Collected/Overdue : pas de comparaison honnête en milieu de
@@ -1902,6 +1930,17 @@ function DashboardView({
               <span>{seasonStats.nights}/{seasonStats.totalNights} nights · {Math.round(seasonStats.pctBlocked)}% incl. turnaround</span>
             </span>
           </div>
+          {/* Clients récurrents (4 déc 2026, demande Geoffroy). */}
+          {returningStats && (
+            <div className="pt-2.5 mt-2 border-t border-border/60 flex items-baseline justify-between gap-2 flex-wrap text-xs text-muted-foreground"
+              title={`Share of ${year}'s booked nights from organisers who already hosted an event in ${returningStats.prevYear} — ${returningStats.recNights}/${returningStats.nights} nights, ${returningStats.recEvents}/${returningStats.events} events. In-house and internal events excluded.`}>
+              <span>Returning clients</span>
+              <span className="flex items-baseline gap-2 flex-wrap justify-end">
+                <b className="text-foreground text-sm">{Math.round(returningStats.pctNights)}%</b>
+                <span>of nights · {Math.round(returningStats.pctEvents)}% of events vs {returningStats.prevYear}</span>
+              </span>
+            </div>
+          )}
         </section>
         </div>
       </div>

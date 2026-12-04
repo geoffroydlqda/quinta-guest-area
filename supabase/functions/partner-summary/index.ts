@@ -28,6 +28,7 @@ const json = (body: unknown, status = 200) =>
 type Booking = {
   id: string; property: string | null; check_in_date: string | null; check_out_date: string | null;
   guest_count: number | null; event_type: string | null; is_test: boolean | null; cancelled_at: string | null;
+  client_id: string | null; email: string | null;
 };
 type Inst = {
   booking_id: string; amount_due: number; amount_excl_vat: number | null;
@@ -116,6 +117,28 @@ function summarise(allBookings: Booking[], insts: Inst[], txs: Tx[], checkInById
     if (d >= s && d < e && !occupied.has(iso)) turnaround.add(iso);
   }
 
+  // 3ter) Clients récurrents (4 déc 2026, demande Geoffroy) : part des nuits
+  // (métrique principale) et des events de l'année venant d'organisateurs
+  // déjà présents l'année précédente. Organisateur = client_id, repli email —
+  // utilisés UNIQUEMENT pour le calcul, jamais exposés (seuls comptes et %
+  // sortent). Hors in-house (événements internes) et bookings internal+.
+  const prevYear = String(Number(year) - 1);
+  const orgOf = (b: Booking) => b.client_id ?? (b.email ?? "").toLowerCase().trim();
+  const eligibleRet = (b: Booking) => !b.is_test && !b.cancelled_at
+    && !!b.check_in_date && !!b.check_out_date
+    && (b.event_type ?? "retreat") !== "in_house"
+    && !(b.email ?? "").toLowerCase().startsWith("internal+");
+  const prevOrgs = new Set(allBookings.filter((b) => eligibleRet(b) && (b.check_in_date ?? "").startsWith(prevYear)).map(orgOf));
+  let retEvents = 0, retNights = 0, retRecEvents = 0, retRecNights = 0;
+  if (prevOrgs.size) {
+    for (const b of allBookings) {
+      if (!eligibleRet(b) || !(b.check_in_date ?? "").startsWith(year)) continue;
+      const n = Math.max(1, Math.round((new Date(`${b.check_out_date}T12:00:00Z`).getTime() - new Date(`${b.check_in_date}T12:00:00Z`).getTime()) / 86400000));
+      retEvents += 1; retNights += n;
+      if (prevOrgs.has(orgOf(b))) { retRecEvents += 1; retRecNights += n; }
+    }
+  }
+
   // 3bis) Coûts d'exploitation HT par catégorie (2 déc 2026, demande Tommy) —
   // mêmes règles que le P&L de l'onglet Finance / investor-report : dépenses
   // fin_transactions (kind='expense', catégorie posée), HT = amount_net sinon
@@ -201,6 +224,15 @@ function summarise(allBookings: Booking[], insts: Inst[], txs: Tx[], checkInById
       pct: r2((occupied.size / totalNights) * 100),
       pct_incl_turnaround: r2(((occupied.size + turnaround.size) / totalNights) * 100),
     },
+    // Part de l'année venant de clients déjà venus l'année d'avant — null
+    // tant que l'année précédente n'a pas de données comparables.
+    returning_clients: (prevOrgs.size > 0 && retEvents > 0) ? {
+      vs_year: prevYear,
+      events_total: retEvents, events_recurring: retRecEvents,
+      events_pct: r2((retRecEvents / retEvents) * 100),
+      nights_total: retNights, nights_recurring: retRecNights,
+      nights_pct: r2((retRecNights / retNights) * 100),
+    } : null,
     revenue_by_month_incl_vat: months.map((m) => ({
       month: m.month, rental: r2(m.rental), catering: r2(m.catering), extras: r2(m.extras),
       bar: r2(m.bar), total: r2(m.total), collected: r2(m.collected),
@@ -250,6 +282,7 @@ function htmlPage(year: string, years: string[], key: string, props: Record<stri
           <tr><td>Guests expected</td><td>${d.events.guests_expected}</td></tr>
           <tr><td>Cancelled</td><td>${d.events.cancelled}</td></tr>
           <tr><td>Season occupancy</td><td>${d.occupancy.pct.toFixed(0)}% (${d.occupancy.nights_occupied}/${d.occupancy.season_nights_total} nights)</td></tr>
+          ${d.returning_clients ? `<tr><td>Returning clients</td><td>${d.returning_clients.nights_pct.toFixed(0)}% of nights vs ${d.returning_clients.vs_year}</td></tr>` : ""}
         </table></div>
     </div>
     <table class="months">
@@ -302,7 +335,7 @@ serve(async (req) => {
     if (!expected || !key || key !== expected) return json({ error: "Invalid key" }, 403);
 
     const [{ data: bookings }, { data: insts }, { data: settings }, { data: txsRaw }] = await Promise.all([
-      admin.from("bookings").select("id,property,check_in_date,check_out_date,guest_count,event_type,is_test,cancelled_at"),
+      admin.from("bookings").select("id,property,check_in_date,check_out_date,guest_count,event_type,is_test,cancelled_at,client_id,email"),
       admin.from("payment_installments").select("booking_id,amount_due,amount_excl_vat,category,status,due_date,discount_reason"),
       admin.from("app_settings").select("key,value").in("key", ["targets", "targets_terra"]),
       // Coûts d'exploitation (2 déc 2026) : lieu = fin_transactions.entity
