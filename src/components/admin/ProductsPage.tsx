@@ -42,12 +42,17 @@ const DIET_LABEL: Record<string, string> = {
 
 type FoodGrid = Record<string, Record<string, string>>; // diet -> meal -> valeur saisie
 
+const DEFAULT_PKG_ROWS = [3, 4, 5, 6, 7];
+
 function PricingSettingsCards() {
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
-  // Nuits
-  const [high, setHigh] = useState("");
-  const [low, setLow] = useState("");
+  // Forfaits de location : une ligne par durée (nuits), prix du SÉJOUR en € TVAC
+  // par saison — pas un prix par nuit (brochure : 3 nuits → X €, … 7 nuits → Y €).
+  const [pkg, setPkg] = useState<Record<string, { high: string; low: string }>>(
+    Object.fromEntries(DEFAULT_PKG_ROWS.map((n) => [String(n), { high: "", low: "" }]))
+  );
+  const [newNights, setNewNights] = useState("");
   const [highMonths, setHighMonths] = useState<number[]>([5, 6, 7, 8, 9, 10]);
   const [savingNights, setSavingNights] = useState(false);
   // Catering : une grille par clé (food = base 2026, food_2027, …)
@@ -62,8 +67,15 @@ function PricingSettingsCards() {
       for (const row of data ?? []) {
         const v = (row.value ?? {}) as any;
         if (row.key === "rental_nights") {
-          setHigh(v.high != null ? String(v.high) : "");
-          setLow(v.low != null ? String(v.low) : "");
+          const rows: Record<string, { high: string; low: string }> =
+            Object.fromEntries(DEFAULT_PKG_ROWS.map((n) => [String(n), { high: "", low: "" }]));
+          for (const season of ["high", "low"] as const) {
+            for (const [n, price] of Object.entries((v?.[season] ?? {}) as Record<string, unknown>)) {
+              if (!rows[n]) rows[n] = { high: "", low: "" };
+              if (typeof price === "number") rows[n][season] = String(price);
+            }
+          }
+          setPkg(rows);
           if (Array.isArray(v.high_months) && v.high_months.length > 0) setHighMonths(v.high_months);
         }
         // Barèmes catering Quinta (les clés *_terra restent gérées à part le jour où elles existent)
@@ -84,9 +96,16 @@ function PricingSettingsCards() {
 
   const saveNights = async () => {
     setSavingNights(true);
+    const grids: { high: Record<string, number>; low: Record<string, number> } = { high: {}, low: {} };
+    for (const [n, row] of Object.entries(pkg)) {
+      for (const season of ["high", "low"] as const) {
+        const raw = row[season].trim();
+        if (raw !== "" && Number.isFinite(Number(raw)) && Number(raw) > 0) grids[season][n] = Number(raw);
+      }
+    }
     const value = {
-      high: high.trim() === "" ? null : Number(high),
-      low: low.trim() === "" ? null : Number(low),
+      high: grids.high,
+      low: grids.low,
       high_months: [...highMonths].sort((a, b) => a - b),
     };
     const { error } = await supabase.from("pricing_settings")
@@ -94,7 +113,14 @@ function PricingSettingsCards() {
     setSavingNights(false);
     if (error) { toast({ title: "Save failed", description: error.message, variant: "destructive" }); return; }
     applyPricingRow("rental_nights", value);
-    toast({ title: "Night pricing saved" });
+    toast({ title: "Rental packages saved" });
+  };
+
+  const addDuration = () => {
+    const n = Number(newNights);
+    if (!Number.isInteger(n) || n < 1 || n > 60) { toast({ title: "Enter a number of nights (1–60)", variant: "destructive" }); return; }
+    setPkg((p) => (p[String(n)] ? p : { ...p, [String(n)]: { high: "", low: "" } }));
+    setNewNights("");
   };
 
   const saveFood = async (key: string) => {
@@ -128,48 +154,73 @@ function PricingSettingsCards() {
 
   return (
     <div className="space-y-4">
-      {/* Nuits haute / basse saison */}
+      {/* Forfaits de location par durée, haute / basse saison */}
       <div className="rounded-2xl border border-border/60 bg-card shadow-sm p-4 space-y-3">
         <div className="flex items-center gap-2">
           <Moon className="w-4 h-4 text-[#35532A]" />
-          <h3 className="text-sm font-semibold">Night pricing — rental</h3>
-          <span className="text-[11px] text-muted-foreground">€ per night, incl. VAT · prefills the rental price when you create a booking</span>
+          <h3 className="text-sm font-semibold">Rental packages — per stay length</h3>
+          <span className="text-[11px] text-muted-foreground">package price for the whole stay, € incl. VAT · prefills the rental price when you create a booking</span>
         </div>
-        <div className="flex flex-wrap items-end gap-4">
-          <label className="space-y-0.5">
-            <div className="text-[11px] text-muted-foreground">High season (€/night)</div>
-            <Input type="number" min="0" step="1" value={high} onChange={(e) => setHigh(e.target.value)}
-              placeholder="not set" className="h-9 w-32 placeholder:italic placeholder:text-muted-foreground/50" />
-          </label>
-          <label className="space-y-0.5">
-            <div className="text-[11px] text-muted-foreground">Low season (€/night)</div>
-            <Input type="number" min="0" step="1" value={low} onChange={(e) => setLow(e.target.value)}
-              placeholder="not set" className="h-9 w-32 placeholder:italic placeholder:text-muted-foreground/50" />
-          </label>
-          <div className="space-y-0.5">
-            <div className="text-[11px] text-muted-foreground">High season months</div>
-            <div className="flex flex-wrap gap-1">
-              {MONTHS.map((m, i) => {
-                const n = i + 1;
-                const on = highMonths.includes(n);
-                return (
-                  <button key={m} type="button"
-                    onClick={() => setHighMonths((arr) => on ? arr.filter((x) => x !== n) : [...arr, n])}
-                    className={`rounded-full px-2 py-1 text-[11px] font-medium border transition-colors ${
-                      on ? "bg-[#35532A] text-white border-[#35532A]" : "bg-background text-muted-foreground border-input hover:border-[#35532A]/50"
-                    }`}>
-                    {m}
-                  </button>
-                );
-              })}
+        <div className="flex flex-wrap items-start gap-6">
+          <table className="text-xs">
+            <thead>
+              <tr className="text-left text-[10px] uppercase tracking-wider text-muted-foreground">
+                <th className="py-1 pr-3 font-semibold">Stay</th>
+                <th className="py-1 pr-3 font-semibold">High season (€)</th>
+                <th className="py-1 pr-3 font-semibold">Low season (€)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.keys(pkg).map(Number).sort((a, b) => a - b).map((n) => (
+                <tr key={n} className="border-t border-border/40">
+                  <td className="py-1.5 pr-3 whitespace-nowrap">{n} night{n > 1 ? "s" : ""}</td>
+                  {(["high", "low"] as const).map((season) => (
+                    <td key={season} className="py-1.5 pr-3">
+                      <Input type="number" min="0" step="1" value={pkg[String(n)][season]} placeholder="not set"
+                        onChange={(e) => setPkg((p) => ({ ...p, [String(n)]: { ...p[String(n)], [season]: e.target.value } }))}
+                        className="h-7 w-28 text-right placeholder:italic placeholder:text-muted-foreground/50" />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+              <tr className="border-t border-border/40">
+                <td colSpan={3} className="py-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <Input type="number" min="1" max="60" value={newNights} placeholder="nights"
+                      onChange={(e) => setNewNights(e.target.value)}
+                      className="h-7 w-20 placeholder:italic placeholder:text-muted-foreground/50" />
+                    <Button size="sm" variant="outline" className="h-7 text-xs" onClick={addDuration}>+ Add duration</Button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div className="space-y-3">
+            <div className="space-y-0.5">
+              <div className="text-[11px] text-muted-foreground">High season months</div>
+              <div className="flex flex-wrap gap-1 max-w-[280px]">
+                {MONTHS.map((m, i) => {
+                  const n = i + 1;
+                  const on = highMonths.includes(n);
+                  return (
+                    <button key={m} type="button"
+                      onClick={() => setHighMonths((arr) => on ? arr.filter((x) => x !== n) : [...arr, n])}
+                      className={`rounded-full px-2 py-1 text-[11px] font-medium border transition-colors ${
+                        on ? "bg-[#35532A] text-white border-[#35532A]" : "bg-background text-muted-foreground border-input hover:border-[#35532A]/50"
+                      }`}>
+                      {m}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+            <Button size="sm" className="h-9" onClick={saveNights} disabled={savingNights}>
+              {savingNights ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save"}
+            </Button>
           </div>
-          <Button size="sm" className="h-9" onClick={saveNights} disabled={savingNights}>
-            {savingNights ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save"}
-          </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          Each night of a stay is priced by its month (check-in included, check-out excluded). The prefilled total stays fully editable on the booking.
+          A stay's season = the majority of its nights (check-in included, check-out excluded; tie → high). An empty cell means no package for that length — nothing is prefilled.
         </p>
       </div>
 

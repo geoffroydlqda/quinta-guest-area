@@ -56,8 +56,9 @@ export function CreateBookingDialog({ open, onOpenChange, onCreated }: Props) {
   const [guestQuery, setGuestQuery] = useState("");
   const [guestListOpen, setGuestListOpen] = useState(false);
   // Prix rental par défaut (7 déc 2026) : dès que les dates sont posées, le
-  // total est prérempli depuis les tarifs nuits haute/basse saison (Products →
-  // Night pricing). Toujours éditable ; une saisie manuelle n'est plus écrasée.
+  // total est prérempli depuis les FORFAITS par durée haute/basse saison
+  // (Products → Rental packages). Toujours éditable ; une saisie manuelle
+  // n'est plus écrasée.
   const [rentalPrice, setRentalPrice] = useState("");
   const [rentalTouched, setRentalTouched] = useState(false);
 
@@ -73,20 +74,15 @@ export function CreateBookingDialog({ open, onOpenChange, onCreated }: Props) {
   }, [form.check_in_date, form.check_out_date]);
 
   const rentalHint = (() => {
-    if (!rentalQuote) return "Set the dates to prefill from the night pricing (Products tab).";
-    const parts: string[] = [];
-    if (rentalQuote.highNights > 0) parts.push(`${rentalQuote.highNights} × high`);
-    if (rentalQuote.lowNights > 0) parts.push(`${rentalQuote.lowNights} × low`);
-    const detail = `${rentalQuote.nights} night${rentalQuote.nights > 1 ? "s" : ""} (${parts.join(" + ")} season)`;
+    if (!rentalQuote) return "Set the dates to prefill from the rental packages (Products tab).";
+    const detail = `${rentalQuote.nights} night${rentalQuote.nights > 1 ? "s" : ""} · ${rentalQuote.season} season`;
     if (rentalQuote.missing) {
-      const rn = getRentalNights();
-      const missing = [
-        rentalQuote.highNights > 0 && rn.high == null ? "high" : null,
-        rentalQuote.lowNights > 0 && rn.low == null ? "low" : null,
-      ].filter(Boolean).join(" & ");
-      return `${detail} — set the ${missing} season night price in Products to prefill.`;
+      const hasAny = Object.keys(getRentalNights()[rentalQuote.season]).length > 0;
+      return hasAny
+        ? `${detail} — no package for ${rentalQuote.nights} nights in Products; add it there or type the price.`
+        : `${detail} — set the ${rentalQuote.season} season packages in Products to prefill.`;
     }
-    return `Prefilled: ${detail}, from the night pricing in Products. Editable.`;
+    return `Prefilled: ${detail} package, from the rental packages in Products. Editable.`;
   })();
 
   useEffect(() => {
@@ -440,7 +436,7 @@ export function CreateBookingDialog({ open, onOpenChange, onCreated }: Props) {
                 min={0}
                 step="0.01"
                 value={rentalPrice}
-                placeholder={rentalQuote?.missing ? "night pricing not set" : "—"}
+                placeholder={rentalQuote?.missing ? "no package set" : "—"}
                 onChange={(e) => { setRentalTouched(true); setRentalPrice(e.target.value); }}
                 className="placeholder:italic placeholder:text-muted-foreground/50"
               />

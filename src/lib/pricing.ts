@@ -26,24 +26,38 @@ export interface DietPricing {
 const DEFAULT_TAXI_PRICES: TaxiPrices = { seats4: 70, seats6: 90, seats8: 110 };
 
 /**
- * Tarifs des nuits de location (7 déc 2026, demande Geoffroy) :
+ * Forfaits de location par durée de séjour (7 déc 2026, demande Geoffroy) :
  * pricing_settings key 'rental_nights' = { high, low, high_months }.
- * Prix PAR NUIT en € TVAC (cohérent avec total_rental_price et la brochure) ;
+ * `high` / `low` = { "<nuits>": prix FORFAIT du séjour en € TVAC } — comme la
+ * brochure (3 nuits → X €, …, 7 nuits → Y €), PAS un prix par nuit.
  * high_months = mois (1-12) comptés en haute saison. Sert à préremplir le
  * Total rental price à la création d'un booking — jamais à re-calculer un
- * booking existant. Pas de défaut chiffré : tant que les prix ne sont pas
+ * booking existant. Pas de défaut chiffré : tant que les forfaits ne sont pas
  * saisis dans Products, aucun préremplissage.
  */
 export interface RentalNightPricing {
-  high: number | null;
-  low: number | null;
+  high: Record<string, number>;
+  low: Record<string, number>;
   high_months: number[];
 }
 
 const DEFAULT_RENTAL_NIGHTS: RentalNightPricing = {
-  high: null,
-  low: null,
+  high: {},
+  low: {},
   high_months: [5, 6, 7, 8, 9, 10],
+};
+
+const packageTable = (value: unknown): Record<string, number> => {
+  const out: Record<string, number> = {};
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      const nights = Number(k);
+      if (Number.isInteger(nights) && nights >= 1 && nights <= 60 && typeof v === 'number' && v > 0) {
+        out[String(nights)] = v;
+      }
+    }
+  }
+  return out;
 };
 
 const DEFAULT_DIET_PRICING: Record<DietType, DietPricing> = {
@@ -81,16 +95,17 @@ export function getRentalNights(): RentalNightPricing {
 
 export interface RentalQuote {
   nights: number;
-  highNights: number;
-  lowNights: number;
-  /** null si un tarif nécessaire n'est pas configuré. */
+  /** Saison du séjour : majorité des nuits (égalité → haute saison). */
+  season: 'high' | 'low';
+  /** Prix FORFAIT du séjour (€ TVAC), null si aucun forfait pour cette durée. */
   total: number | null;
   missing: boolean;
 }
 
 /**
- * Devis par défaut d'un séjour : chaque nuit (check-in inclus, check-out exclu)
- * est tarifée selon le MOIS de la nuit (haute/basse saison). € TVAC.
+ * Devis par défaut d'un séjour : forfait de la grille correspondant au nombre
+ * de nuits (check-in inclus, check-out exclu), saison = majorité des nuits.
+ * Pas de forfait configuré pour cette durée → total null (pas d'extrapolation).
  */
 export function quoteRentalNights(checkIn: string, checkOut: string): RentalQuote | null {
   const start = new Date(`${checkIn}T00:00:00`);
@@ -99,18 +114,14 @@ export function quoteRentalNights(checkIn: string, checkOut: string): RentalQuot
   const nights = Math.round((end.getTime() - start.getTime()) / 86400000);
   if (nights <= 0 || nights > 120) return null;
   let highNights = 0;
-  let lowNights = 0;
   const d = new Date(start);
   for (let i = 0; i < nights; i++) {
     if (rentalNights.high_months.includes(d.getMonth() + 1)) highNights++;
-    else lowNights++;
     d.setDate(d.getDate() + 1);
   }
-  const missing = (highNights > 0 && rentalNights.high == null) || (lowNights > 0 && rentalNights.low == null);
-  const total = missing
-    ? null
-    : Math.round((highNights * (rentalNights.high ?? 0) + lowNights * (rentalNights.low ?? 0)) * 100) / 100;
-  return { nights, highNights, lowNights, total, missing };
+  const season: 'high' | 'low' = highNights * 2 >= nights ? 'high' : 'low';
+  const total = rentalNights[season][String(nights)] ?? null;
+  return { nights, season, total, missing: total == null };
 }
 
 export function getDietPricing(
@@ -168,8 +179,8 @@ export function applyPricingRow(key: string, value: unknown): void {
   if (key === 'rental_nights') {
     const v = value as Partial<RentalNightPricing>;
     rentalNights = {
-      high: typeof v.high === 'number' && v.high > 0 ? v.high : null,
-      low: typeof v.low === 'number' && v.low > 0 ? v.low : null,
+      high: packageTable(v.high),
+      low: packageTable(v.low),
       high_months: Array.isArray(v.high_months) && v.high_months.length > 0
         ? v.high_months.filter((m) => Number.isInteger(m) && m >= 1 && m <= 12)
         : [...DEFAULT_RENTAL_NIGHTS.high_months],
