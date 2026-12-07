@@ -4,7 +4,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Loader2, Plus, Package, Moon, UtensilsCrossed } from "lucide-react";
-import { applyPricingRow } from "@/lib/pricing";
+import { applyPricingRow, getVatDefaults } from "@/lib/pricing";
 
 /**
  * Onglet Products (12 août 2026) — catalogue des services facturables
@@ -58,6 +58,23 @@ function PricingSettingsCards() {
   // Catering : une grille par clé (food = base 2026, food_2027, …)
   const [foodGrids, setFoodGrids] = useState<Record<string, FoodGrid>>({});
   const [savingFood, setSavingFood] = useState<string | null>(null);
+  // TVA par défaut rental/catering (clé vat_defaults) — sauvegarde immédiate au
+  // changement du select ; le taux reste modifiable sur chaque paiement.
+  const [vatDef, setVatDef] = useState<{ rental: number; catering: number }>(getVatDefaults());
+
+  const saveVatDefaults = async (next: { rental: number; catering: number }) => {
+    const prev = vatDef;
+    setVatDef(next);
+    const { error } = await supabase.from("pricing_settings")
+      .upsert({ key: "vat_defaults", value: next, updated_at: new Date().toISOString() });
+    if (error) {
+      setVatDef(prev);
+      toast({ title: "Save failed", description: error.message, variant: "destructive" });
+      return;
+    }
+    applyPricingRow("vat_defaults", next);
+    toast({ title: "Default VAT saved" });
+  };
 
   useEffect(() => {
     (async () => {
@@ -77,6 +94,12 @@ function PricingSettingsCards() {
           }
           setPkg(rows);
           if (Array.isArray(v.high_months) && v.high_months.length > 0) setHighMonths(v.high_months);
+        }
+        if (row.key === "vat_defaults") {
+          setVatDef({
+            rental: typeof v.rental === "number" && VATS.includes(v.rental) ? v.rental : 23,
+            catering: typeof v.catering === "number" && VATS.includes(v.catering) ? v.catering : 13,
+          });
         }
         // Barèmes catering Quinta (les clés *_terra restent gérées à part le jour où elles existent)
         if (row.key === "food" || /^food_\d{4}$/.test(row.key)) {
@@ -156,56 +179,70 @@ function PricingSettingsCards() {
     <div className="space-y-4">
       {/* Forfaits de location par durée, haute / basse saison */}
       <div className="rounded-2xl border border-border/60 bg-card shadow-sm p-4 space-y-3">
-        <div className="flex items-center gap-2">
-          <Moon className="w-4 h-4 text-[#35532A]" />
-          <h3 className="text-sm font-semibold">Rental packages — per stay length</h3>
-          <span className="text-[11px] text-muted-foreground">package price for the whole stay, € incl. VAT · prefills the rental price when you create a booking</span>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Moon className="w-4 h-4 text-[#35532A] shrink-0" />
+              <h3 className="text-sm font-semibold">Rental packages — per stay length</h3>
+            </div>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Package price for the whole stay (€ incl. VAT) — prefills the rental price when you create a booking.
+            </p>
+          </div>
+          <Button size="sm" className="h-8 px-4 shrink-0" onClick={saveNights} disabled={savingNights}>
+            {savingNights ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save"}
+          </Button>
         </div>
-        <div className="flex flex-wrap items-start gap-6">
-          <table className="text-xs">
+        <div className="grid gap-x-6 gap-y-4 md:grid-cols-[minmax(0,26rem)_1fr]">
+          <table className="w-full text-xs">
             <thead>
               <tr className="text-left text-[10px] uppercase tracking-wider text-muted-foreground">
-                <th className="py-1 pr-3 font-semibold">Stay</th>
-                <th className="py-1 pr-3 font-semibold">High season (€)</th>
-                <th className="py-1 pr-3 font-semibold">Low season (€)</th>
+                <th className="py-1 pr-2 font-semibold">Stay</th>
+                <th className="py-1 pr-2 font-semibold text-right">High season (€)</th>
+                <th className="py-1 font-semibold text-right">Low season (€)</th>
               </tr>
             </thead>
             <tbody>
               {Object.keys(pkg).map(Number).sort((a, b) => a - b).map((n) => (
                 <tr key={n} className="border-t border-border/40">
-                  <td className="py-1.5 pr-3 whitespace-nowrap">{n} night{n > 1 ? "s" : ""}</td>
+                  <td className="py-1 pr-2 whitespace-nowrap font-medium">{n} night{n > 1 ? "s" : ""}</td>
                   {(["high", "low"] as const).map((season) => (
-                    <td key={season} className="py-1.5 pr-3">
+                    <td key={season} className={`py-1 ${season === "high" ? "pr-2" : ""}`}>
                       <Input type="number" min="0" step="1" value={pkg[String(n)][season]} placeholder="not set"
                         onChange={(e) => setPkg((p) => ({ ...p, [String(n)]: { ...p[String(n)], [season]: e.target.value } }))}
-                        className="h-7 w-28 text-right placeholder:italic placeholder:text-muted-foreground/50" />
+                        className="h-8 w-full text-right placeholder:italic placeholder:text-muted-foreground/50" />
                     </td>
                   ))}
                 </tr>
               ))}
+            </tbody>
+            <tfoot>
               <tr className="border-t border-border/40">
-                <td colSpan={3} className="py-1.5">
+                <td colSpan={3} className="pt-2">
                   <div className="flex items-center gap-1.5">
                     <Input type="number" min="1" max="60" value={newNights} placeholder="nights"
                       onChange={(e) => setNewNights(e.target.value)}
-                      className="h-7 w-20 placeholder:italic placeholder:text-muted-foreground/50" />
-                    <Button size="sm" variant="outline" className="h-7 text-xs" onClick={addDuration}>+ Add duration</Button>
+                      onKeyDown={(e) => { if (e.key === "Enter") addDuration(); }}
+                      className="h-8 w-24 placeholder:italic placeholder:text-muted-foreground/50" />
+                    <Button size="sm" variant="outline" className="h-8 text-xs" onClick={addDuration}>
+                      <Plus className="w-3.5 h-3.5 mr-1" /> Add duration
+                    </Button>
                   </div>
                 </td>
               </tr>
-            </tbody>
+            </tfoot>
           </table>
-          <div className="space-y-3">
-            <div className="space-y-0.5">
-              <div className="text-[11px] text-muted-foreground">High season months</div>
-              <div className="flex flex-wrap gap-1 max-w-[280px]">
+          <div className="space-y-4 md:border-l md:border-border/50 md:pl-6">
+            <div className="space-y-1.5">
+              <div className="text-[10px] uppercase tracking-wider font-semibold text-muted-foreground">High season months</div>
+              <div className="grid grid-cols-6 gap-1 max-w-[20rem]">
                 {MONTHS.map((m, i) => {
                   const n = i + 1;
                   const on = highMonths.includes(n);
                   return (
                     <button key={m} type="button"
                       onClick={() => setHighMonths((arr) => on ? arr.filter((x) => x !== n) : [...arr, n])}
-                      className={`rounded-full px-2 py-1 text-[11px] font-medium border transition-colors ${
+                      className={`rounded-md px-1 py-1.5 text-[11px] font-medium border text-center transition-colors ${
                         on ? "bg-[#35532A] text-white border-[#35532A]" : "bg-background text-muted-foreground border-input hover:border-[#35532A]/50"
                       }`}>
                       {m}
@@ -213,23 +250,50 @@ function PricingSettingsCards() {
                   );
                 })}
               </div>
+              <p className="text-[11px] text-muted-foreground">
+                A stay's season = the majority of its nights (check-in included, check-out excluded; tie → high).
+              </p>
             </div>
-            <Button size="sm" className="h-9" onClick={saveNights} disabled={savingNights}>
-              {savingNights ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save"}
-            </Button>
+            <div className="space-y-1.5">
+              <div className="text-[10px] uppercase tracking-wider font-semibold text-muted-foreground">Default VAT — rental</div>
+              <div className="flex items-center gap-2">
+                <select
+                  className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                  value={String(vatDef.rental)}
+                  onChange={(e) => saveVatDefaults({ ...vatDef, rental: Number(e.target.value) })}>
+                  {VATS.map((v) => <option key={v} value={v}>{v}%</option>)}
+                </select>
+                <span className="text-[11px] text-muted-foreground">applied to rental payments (30/70 plan…) — saved instantly, editable per payment</span>
+              </div>
+            </div>
           </div>
         </div>
-        <p className="text-xs text-muted-foreground">
-          A stay's season = the majority of its nights (check-in included, check-out excluded; tie → high). An empty cell means no package for that length — nothing is prefilled.
+        <p className="text-[11px] text-muted-foreground">
+          An empty cell means no package for that length — nothing is prefilled when creating a booking.
         </p>
       </div>
 
       {/* Catering par millésime */}
       <div className="rounded-2xl border border-border/60 bg-card shadow-sm p-4 space-y-3">
-        <div className="flex items-center gap-2">
-          <UtensilsCrossed className="w-4 h-4 text-[#35532A]" />
-          <h3 className="text-sm font-semibold">Catering pricing</h3>
-          <span className="text-[11px] text-muted-foreground">€ per person per day, incl. VAT · used by the guest Food tab and catering suggestions</span>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <UtensilsCrossed className="w-4 h-4 text-[#35532A] shrink-0" />
+              <h3 className="text-sm font-semibold">Catering pricing</h3>
+            </div>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              € per person per day, incl. VAT — used by the guest Food tab and catering suggestions.
+            </p>
+          </div>
+          <label className="flex items-center gap-1.5 shrink-0 text-[11px] text-muted-foreground">
+            Default VAT
+            <select
+              className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+              value={String(vatDef.catering)}
+              onChange={(e) => saveVatDefaults({ ...vatDef, catering: Number(e.target.value) })}>
+              {VATS.map((v) => <option key={v} value={v}>{v}%</option>)}
+            </select>
+          </label>
         </div>
         <div className="grid gap-4 lg:grid-cols-2">
           {foodKeys.map((key) => (

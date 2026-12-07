@@ -28,6 +28,7 @@ import { InHouseEventPanel } from "@/components/admin/InHouseEventPanel";
 import { PaymentEmailDialog } from "@/components/admin/PaymentEmailDialog";
 import { AdminLayout } from "@/components/admin/AdminLayout";
 import { calculateFoodCostMulti, distributeDailyGuests, getDietTypes } from "@/lib/foodPricing";
+import { getVatDefaults } from "@/lib/pricing";
 import { calculateTransportationCost, getFixedTripPriceNumeric, getEffectiveTripPrice } from "@/lib/transportationPricing";
 import { CustomPriceEditor } from "@/pages/Admin";
 import { EMPTY_DIET_CONFIG, type DietConfig } from "@/types/guest";
@@ -1398,8 +1399,12 @@ type Booking = {
 // produits prêtes à l'emploi (détail repris dans le pro forma du mail).
 type PaymentSuggestion = { total: number; lines: ProductLine[]; note?: string };
 
-// TVA par catégorie : rental 23 %, catering 13 %, extra au choix (6/13/23).
-const VAT_DEFAULT: Record<string, number> = { rental: 23, catering: 13, extra: 23, discount: 23 };
+// TVA par catégorie : défauts rental/catering éditables dans Products
+// (pricing_settings 'vat_defaults', 7 déc 2026) ; extra/discount : 23 %.
+const vatDefaultFor = (cat: string): number => {
+  const vd = getVatDefaults();
+  return cat === "rental" ? vd.rental : cat === "catering" ? vd.catering : 23;
+};
 const exclVatOf = (incl: number, rate: number) => Math.round((incl / (1 + rate / 100)) * 100) / 100;
 
 // Date helpers (return ISO YYYY-MM-DD, local-time)
@@ -1683,7 +1688,7 @@ function PaymentSection({ userId }: { userId: string }) {
               lines.push({
                 product_id: null,
                 name: `${fmtDay(String(sel.date))} — ${meal.label}${multi ? ` (${e.diets.join(", ")})` : ""}`,
-                qty: e.n, unit_price: price, vat: 13,
+                qty: e.n, unit_price: price, vat: vatDefaultFor("catering"),
               });
             }
           }
@@ -1916,8 +1921,8 @@ function PaymentSection({ userId }: { userId: string }) {
         booking_id: booking.id,
         label: r.label,
         amount_due: r.amount_due,
-        amount_excl_vat: exclVatOf(r.amount_due, 23),
-        vat_rate: 23,
+        amount_excl_vat: exclVatOf(r.amount_due, vatDefaultFor("rental")),
+        vat_rate: vatDefaultFor("rental"),
         due_date: r.due_date,
         category: "rental",
         status: "pending",
@@ -2481,7 +2486,7 @@ function InstallmentForm({
   const [chosenVat, setChosenVat] = useState<number>(
     (initial?.category === "extra" || initial?.category === "catering") && initial?.vat_rate != null
       ? initial.vat_rate
-      : initial?.category === "catering" ? 13 : 23
+      : initial?.category === "catering" ? vatDefaultFor("catering") : 23
   );
   const [isCash, setIsCash] = useState(initial?.is_cash ?? false);
   const [dueDate, setDueDate] = useState(initial?.due_date || "");
@@ -2540,7 +2545,7 @@ function InstallmentForm({
   const addCustomLine = () =>
     setLines((arr) => [...arr, {
       product_id: null, name: arr.length === 0 ? label.trim() : "", qty: 1, unit_price: 0,
-      vat: isCash ? 0 : (category === "catering" ? chosenVat : category === "extra" ? chosenVat : 23),
+      vat: isCash ? 0 : (category === "catering" ? chosenVat : category === "extra" ? chosenVat : vatDefaultFor(category)),
     }]);
 
   // Remise à l'intérieur du paiement : une ligne à prix négatif, déduite du
@@ -2548,7 +2553,7 @@ function InstallmentForm({
   const addDiscountLine = () =>
     setLines((arr) => [...arr, {
       product_id: null, name: "Discount", qty: 1, unit_price: 0,
-      vat: category === "catering" ? chosenVat : (category === "extra" ? chosenVat : 23),
+      vat: category === "catering" ? chosenVat : (category === "extra" ? chosenVat : vatDefaultFor(category)),
     }]);
 
   // Remplit les lignes depuis l'onglet Food ou Transport de la fiche.
@@ -2584,9 +2589,9 @@ function InstallmentForm({
     setFile(f);
   };
 
-  // TVA automatique : rental 23 %, catering 13 %, extra au choix (6/13/23).
-  // Cash : pas de TVA (HT = TVAC).
-  const vatRate = isCash ? 0 : (category === "extra" || category === "catering" ? chosenVat : (VAT_DEFAULT[category] ?? 23));
+  // TVA automatique : défauts rental/catering réglables dans Products
+  // (vat_defaults), extra au choix (6/13/23). Cash : pas de TVA (HT = TVAC).
+  const vatRate = isCash ? 0 : (category === "extra" || category === "catering" ? chosenVat : vatDefaultFor(category));
   const amountNum = Math.abs(Number(amountDue) || 0);
   // Avec des lignes produits, le HT vient des TVA par ligne (au prorata si le
   // montant a été ajusté à la main) ; sinon TVA unique comme avant.
@@ -2632,7 +2637,7 @@ function InstallmentForm({
             <button
               key={c}
               type="button"
-              onClick={() => { setCategory(c); setChosenVat(c === "catering" ? 13 : 23); }}
+              onClick={() => { setCategory(c); setChosenVat(c === "catering" ? vatDefaultFor("catering") : 23); }}
               className={`px-3 py-1.5 text-xs capitalize ${category === c ? "bg-primary text-primary-foreground" : "bg-background hover:bg-muted"}`}
             >
               {c}

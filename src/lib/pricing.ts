@@ -47,6 +47,20 @@ const DEFAULT_RENTAL_NIGHTS: RentalNightPricing = {
   high_months: [5, 6, 7, 8, 9, 10],
 };
 
+/**
+ * TVA par défaut (7 déc 2026, demande Geoffroy) : pricing_settings key
+ * 'vat_defaults' = { rental, catering }, éditable dans l'onglet Products.
+ * Utilisée comme taux proposé sur les paiements rental/catering (plan 30/70,
+ * suggestions catering, nouvelles lignes) — toujours modifiable au cas par cas.
+ */
+export interface VatDefaults {
+  rental: number;
+  catering: number;
+}
+
+const DEFAULT_VAT_DEFAULTS: VatDefaults = { rental: 23, catering: 13 };
+const VALID_VATS = [0, 6, 13, 23];
+
 const packageTable = (value: unknown): Record<string, number> => {
   const out: Record<string, number> = {};
   if (value && typeof value === 'object') {
@@ -80,6 +94,7 @@ let terraTaxiPrices: TaxiPrices | null = null;
 let terraDietPricing: Record<DietType, DietPricing> | null = null;
 let terraDietPricingByYear: Record<string, Record<DietType, DietPricing>> = {};
 let rentalNights: RentalNightPricing = { ...DEFAULT_RENTAL_NIGHTS };
+let vatDefaults: VatDefaults = { ...DEFAULT_VAT_DEFAULTS };
 let loadPromise: Promise<void> | null = null;
 
 export type PricingProperty = 'quinta' | 'terra';
@@ -91,6 +106,10 @@ export function getTaxiPrices(property: PricingProperty = 'quinta'): TaxiPrices 
 
 export function getRentalNights(): RentalNightPricing {
   return rentalNights;
+}
+
+export function getVatDefaults(): VatDefaults {
+  return vatDefaults;
 }
 
 export interface RentalQuote {
@@ -184,6 +203,13 @@ export function applyPricingRow(key: string, value: unknown): void {
       high_months: Array.isArray(v.high_months) && v.high_months.length > 0
         ? v.high_months.filter((m) => Number.isInteger(m) && m >= 1 && m <= 12)
         : [...DEFAULT_RENTAL_NIGHTS.high_months],
+    };
+  }
+  if (key === 'vat_defaults') {
+    const v = value as Partial<VatDefaults>;
+    vatDefaults = {
+      rental: typeof v.rental === 'number' && VALID_VATS.includes(v.rental) ? v.rental : DEFAULT_VAT_DEFAULTS.rental,
+      catering: typeof v.catering === 'number' && VALID_VATS.includes(v.catering) ? v.catering : DEFAULT_VAT_DEFAULTS.catering,
     };
   }
   if (key === 'food') dietPricing = foodTable(value);
