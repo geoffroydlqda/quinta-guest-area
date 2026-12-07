@@ -3,7 +3,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Loader2, Plus, Package } from "lucide-react";
+import { Loader2, Plus, Package, Moon, UtensilsCrossed } from "lucide-react";
+import { applyPricingRow } from "@/lib/pricing";
 
 /**
  * Onglet Products (12 août 2026) — catalogue des services facturables
@@ -22,6 +23,208 @@ export type Product = {
 const CATEGORIES = ["extra", "catering", "rental"] as const;
 const CAT_LABEL: Record<string, string> = { extra: "Extra", catering: "Catering", rental: "Rental" };
 const VATS = [0, 6, 13, 23];
+
+/**
+ * Tarifs structurels (7 déc 2026, demande Geoffroy) : les nuits de location
+ * (haute/basse saison) et les barèmes catering (pricing_settings) sont visibles
+ * et éditables ici, au-dessus du catalogue de produits. Le prix des nuits
+ * préremplit le Total rental price à la création d'un booking.
+ */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MEALS = ["breakfast", "lunch", "dinner", "fullBoard"] as const;
+const MEAL_LABEL: Record<string, string> = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", fullBoard: "Full board" };
+const DIETS = ["vegetarian", "meat_dinner", "meat_lunch_dinner"] as const;
+const DIET_LABEL: Record<string, string> = {
+  vegetarian: "Vegetarian",
+  meat_dinner: "Meat/fish for dinner",
+  meat_lunch_dinner: "Meat/fish lunch + dinner",
+};
+
+type FoodGrid = Record<string, Record<string, string>>; // diet -> meal -> valeur saisie
+
+function PricingSettingsCards() {
+  const { toast } = useToast();
+  const [loading, setLoading] = useState(true);
+  // Nuits
+  const [high, setHigh] = useState("");
+  const [low, setLow] = useState("");
+  const [highMonths, setHighMonths] = useState<number[]>([5, 6, 7, 8, 9, 10]);
+  const [savingNights, setSavingNights] = useState(false);
+  // Catering : une grille par clé (food = base 2026, food_2027, …)
+  const [foodGrids, setFoodGrids] = useState<Record<string, FoodGrid>>({});
+  const [savingFood, setSavingFood] = useState<string | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      const { data, error } = await supabase.from("pricing_settings").select("key, value");
+      if (error) toast({ title: "Pricing load failed", description: error.message, variant: "destructive" });
+      const grids: Record<string, FoodGrid> = {};
+      for (const row of data ?? []) {
+        const v = (row.value ?? {}) as any;
+        if (row.key === "rental_nights") {
+          setHigh(v.high != null ? String(v.high) : "");
+          setLow(v.low != null ? String(v.low) : "");
+          if (Array.isArray(v.high_months) && v.high_months.length > 0) setHighMonths(v.high_months);
+        }
+        // Barèmes catering Quinta (les clés *_terra restent gérées à part le jour où elles existent)
+        if (row.key === "food" || /^food_\d{4}$/.test(row.key)) {
+          const grid: FoodGrid = {};
+          for (const diet of DIETS) {
+            grid[diet] = {};
+            for (const meal of MEALS) grid[diet][meal] = v?.[diet]?.[meal] != null ? String(v[diet][meal]) : "";
+          }
+          grids[row.key] = grid;
+        }
+      }
+      setFoodGrids(grids);
+      setLoading(false);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const saveNights = async () => {
+    setSavingNights(true);
+    const value = {
+      high: high.trim() === "" ? null : Number(high),
+      low: low.trim() === "" ? null : Number(low),
+      high_months: [...highMonths].sort((a, b) => a - b),
+    };
+    const { error } = await supabase.from("pricing_settings")
+      .upsert({ key: "rental_nights", value, updated_at: new Date().toISOString() });
+    setSavingNights(false);
+    if (error) { toast({ title: "Save failed", description: error.message, variant: "destructive" }); return; }
+    applyPricingRow("rental_nights", value);
+    toast({ title: "Night pricing saved" });
+  };
+
+  const saveFood = async (key: string) => {
+    const grid = foodGrids[key];
+    if (!grid) return;
+    for (const diet of DIETS) for (const meal of MEALS) {
+      if (grid[diet][meal].trim() === "" || !Number.isFinite(Number(grid[diet][meal]))) {
+        toast({ title: "All prices required", description: "Every cell needs a number (per person, € incl. VAT).", variant: "destructive" });
+        return;
+      }
+    }
+    setSavingFood(key);
+    const value: any = {};
+    for (const diet of DIETS) {
+      value[diet] = {};
+      for (const meal of MEALS) value[diet][meal] = Number(grid[diet][meal]);
+    }
+    const { error } = await supabase.from("pricing_settings")
+      .upsert({ key, value, updated_at: new Date().toISOString() });
+    setSavingFood(null);
+    if (error) { toast({ title: "Save failed", description: error.message, variant: "destructive" }); return; }
+    applyPricingRow(key, value);
+    toast({ title: `Catering pricing saved (${key === "food" ? "base" : key.slice(5)})` });
+  };
+
+  const foodKeys = Object.keys(foodGrids).sort(); // "food" avant "food_2027"
+
+  if (loading) {
+    return <div className="rounded-2xl border border-border/60 bg-card p-4 text-center"><Loader2 className="w-5 h-5 animate-spin inline text-muted-foreground" /></div>;
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Nuits haute / basse saison */}
+      <div className="rounded-2xl border border-border/60 bg-card shadow-sm p-4 space-y-3">
+        <div className="flex items-center gap-2">
+          <Moon className="w-4 h-4 text-[#35532A]" />
+          <h3 className="text-sm font-semibold">Night pricing — rental</h3>
+          <span className="text-[11px] text-muted-foreground">€ per night, incl. VAT · prefills the rental price when you create a booking</span>
+        </div>
+        <div className="flex flex-wrap items-end gap-4">
+          <label className="space-y-0.5">
+            <div className="text-[11px] text-muted-foreground">High season (€/night)</div>
+            <Input type="number" min="0" step="1" value={high} onChange={(e) => setHigh(e.target.value)}
+              placeholder="not set" className="h-9 w-32 placeholder:italic placeholder:text-muted-foreground/50" />
+          </label>
+          <label className="space-y-0.5">
+            <div className="text-[11px] text-muted-foreground">Low season (€/night)</div>
+            <Input type="number" min="0" step="1" value={low} onChange={(e) => setLow(e.target.value)}
+              placeholder="not set" className="h-9 w-32 placeholder:italic placeholder:text-muted-foreground/50" />
+          </label>
+          <div className="space-y-0.5">
+            <div className="text-[11px] text-muted-foreground">High season months</div>
+            <div className="flex flex-wrap gap-1">
+              {MONTHS.map((m, i) => {
+                const n = i + 1;
+                const on = highMonths.includes(n);
+                return (
+                  <button key={m} type="button"
+                    onClick={() => setHighMonths((arr) => on ? arr.filter((x) => x !== n) : [...arr, n])}
+                    className={`rounded-full px-2 py-1 text-[11px] font-medium border transition-colors ${
+                      on ? "bg-[#35532A] text-white border-[#35532A]" : "bg-background text-muted-foreground border-input hover:border-[#35532A]/50"
+                    }`}>
+                    {m}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <Button size="sm" className="h-9" onClick={saveNights} disabled={savingNights}>
+            {savingNights ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save"}
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Each night of a stay is priced by its month (check-in included, check-out excluded). The prefilled total stays fully editable on the booking.
+        </p>
+      </div>
+
+      {/* Catering par millésime */}
+      <div className="rounded-2xl border border-border/60 bg-card shadow-sm p-4 space-y-3">
+        <div className="flex items-center gap-2">
+          <UtensilsCrossed className="w-4 h-4 text-[#35532A]" />
+          <h3 className="text-sm font-semibold">Catering pricing</h3>
+          <span className="text-[11px] text-muted-foreground">€ per person per day, incl. VAT · used by the guest Food tab and catering suggestions</span>
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          {foodKeys.map((key) => (
+            <div key={key} className="rounded-xl border border-border/60 p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-semibold">{key === "food" ? "Base (2026)" : `From ${key.slice(5)}`}</div>
+                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => saveFood(key)} disabled={savingFood === key}>
+                  {savingFood === key ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Save"}
+                </Button>
+              </div>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-left text-[10px] uppercase tracking-wider text-muted-foreground">
+                    <th className="py-1 pr-2 font-semibold">Plan</th>
+                    {MEALS.map((m) => <th key={m} className="py-1 pr-2 font-semibold">{MEAL_LABEL[m]}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {DIETS.map((diet) => (
+                    <tr key={diet} className="border-t border-border/40">
+                      <td className="py-1.5 pr-2 whitespace-nowrap">{DIET_LABEL[diet]}</td>
+                      {MEALS.map((meal) => (
+                        <td key={meal} className="py-1.5 pr-2">
+                          <Input type="number" min="0" step="1"
+                            value={foodGrids[key][diet][meal]}
+                            onChange={(e) => setFoodGrids((g) => ({
+                              ...g,
+                              [key]: { ...g[key], [diet]: { ...g[key][diet], [meal]: e.target.value } },
+                            }))}
+                            className="h-7 w-16 text-right" />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          A stay uses the grid of the latest year ≤ its check-in year (e.g. a 2027 retreat uses "From 2027"; without it, the base grid).
+        </p>
+      </div>
+    </div>
+  );
+}
 
 export function ProductsPage() {
   const { toast } = useToast();
@@ -78,6 +281,9 @@ export function ProductsPage() {
 
   return (
     <div className="space-y-4">
+      {/* Tarifs structurels : nuits + catering */}
+      <PricingSettingsCards />
+
       {/* Ajout */}
       <div className="rounded-2xl border border-primary/50 bg-primary/5 p-3 flex flex-wrap items-end gap-2 text-sm">
         <label className="space-y-0.5 flex-1 min-w-[180px]">

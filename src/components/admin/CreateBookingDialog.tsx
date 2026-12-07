@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { getProperty, PROPERTIES, PROPERTY_LABEL, type Property } from "@/lib/property";
+import { quoteRentalNights, getRentalNights } from "@/lib/pricing";
 import { Loader2, Copy, Check, Plus, X, Search } from "lucide-react";
 
 interface Props {
@@ -54,6 +55,39 @@ export function CreateBookingDialog({ open, onOpenChange, onCreated }: Props) {
   const [guestId, setGuestId] = useState<string>("new");
   const [guestQuery, setGuestQuery] = useState("");
   const [guestListOpen, setGuestListOpen] = useState(false);
+  // Prix rental par défaut (7 déc 2026) : dès que les dates sont posées, le
+  // total est prérempli depuis les tarifs nuits haute/basse saison (Products →
+  // Night pricing). Toujours éditable ; une saisie manuelle n'est plus écrasée.
+  const [rentalPrice, setRentalPrice] = useState("");
+  const [rentalTouched, setRentalTouched] = useState(false);
+
+  const rentalQuote = form.check_in_date && form.check_out_date
+    ? quoteRentalNights(form.check_in_date, form.check_out_date)
+    : null;
+
+  useEffect(() => {
+    if (rentalTouched) return;
+    if (rentalQuote?.total != null) setRentalPrice(String(rentalQuote.total));
+    else setRentalPrice("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.check_in_date, form.check_out_date]);
+
+  const rentalHint = (() => {
+    if (!rentalQuote) return "Set the dates to prefill from the night pricing (Products tab).";
+    const parts: string[] = [];
+    if (rentalQuote.highNights > 0) parts.push(`${rentalQuote.highNights} × high`);
+    if (rentalQuote.lowNights > 0) parts.push(`${rentalQuote.lowNights} × low`);
+    const detail = `${rentalQuote.nights} night${rentalQuote.nights > 1 ? "s" : ""} (${parts.join(" + ")} season)`;
+    if (rentalQuote.missing) {
+      const rn = getRentalNights();
+      const missing = [
+        rentalQuote.highNights > 0 && rn.high == null ? "high" : null,
+        rentalQuote.lowNights > 0 && rn.low == null ? "low" : null,
+      ].filter(Boolean).join(" & ");
+      return `${detail} — set the ${missing} season night price in Products to prefill.`;
+    }
+    return `Prefilled: ${detail}, from the night pricing in Products. Editable.`;
+  })();
 
   useEffect(() => {
     if (!open) return;
@@ -98,6 +132,8 @@ export function CreateBookingDialog({ open, onOpenChange, onCreated }: Props) {
     setGuestListOpen(false);
     setInviteUrl(null);
     setCopied(false);
+    setRentalPrice("");
+    setRentalTouched(false);
   };
 
   const handleClose = (next: boolean) => {
@@ -202,6 +238,17 @@ export function CreateBookingDialog({ open, onOpenChange, onCreated }: Props) {
         if (clientId) await supabase.from("bookings").update({ client_id: clientId }).eq("id", data.booking.id);
       } catch (e) {
         console.warn("[create-booking] client link failed", e);
+      }
+      // Prix rental par défaut (tarifs nuits de Products, éditable dans le
+      // popup) — best-effort : le booking existe déjà, le prix se corrige sur
+      // sa fiche si cette écriture échoue.
+      try {
+        const price = Number(rentalPrice);
+        if (rentalPrice.trim() !== "" && Number.isFinite(price) && price > 0) {
+          await supabase.from("bookings").update({ total_rental_price: price }).eq("id", data.booking.id);
+        }
+      } catch (e) {
+        console.warn("[create-booking] rental price write failed", e);
       }
       // Crée l'événement dans le calendrier Google "Events" (no-op tant que le
       // service account n'est pas configuré côté Supabase).
@@ -384,6 +431,20 @@ export function CreateBookingDialog({ open, onOpenChange, onCreated }: Props) {
                 <Label htmlFor="guest_count">Guests <span className="text-muted-foreground font-normal">(optional — the retreat leader fills it in)</span></Label>
                 <Input id="guest_count" type="number" min={1} max={50} placeholder="Left to the leader" value={form.guest_count} onChange={(e) => setForm({ ...form, guest_count: e.target.value })} />
               </div>
+            </div>
+            <div>
+              <Label htmlFor="rental_price">Rental price <span className="text-muted-foreground font-normal">(€ incl. VAT, total for the stay)</span></Label>
+              <Input
+                id="rental_price"
+                type="number"
+                min={0}
+                step="0.01"
+                value={rentalPrice}
+                placeholder={rentalQuote?.missing ? "night pricing not set" : "—"}
+                onChange={(e) => { setRentalTouched(true); setRentalPrice(e.target.value); }}
+                className="placeholder:italic placeholder:text-muted-foreground/50"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">{rentalHint}</p>
             </div>
             <div>
               <Label htmlFor="internal_notes">Internal notes</Label>

@@ -25,6 +25,27 @@ export interface DietPricing {
 
 const DEFAULT_TAXI_PRICES: TaxiPrices = { seats4: 70, seats6: 90, seats8: 110 };
 
+/**
+ * Tarifs des nuits de location (7 déc 2026, demande Geoffroy) :
+ * pricing_settings key 'rental_nights' = { high, low, high_months }.
+ * Prix PAR NUIT en € TVAC (cohérent avec total_rental_price et la brochure) ;
+ * high_months = mois (1-12) comptés en haute saison. Sert à préremplir le
+ * Total rental price à la création d'un booking — jamais à re-calculer un
+ * booking existant. Pas de défaut chiffré : tant que les prix ne sont pas
+ * saisis dans Products, aucun préremplissage.
+ */
+export interface RentalNightPricing {
+  high: number | null;
+  low: number | null;
+  high_months: number[];
+}
+
+const DEFAULT_RENTAL_NIGHTS: RentalNightPricing = {
+  high: null,
+  low: null,
+  high_months: [5, 6, 7, 8, 9, 10],
+};
+
 const DEFAULT_DIET_PRICING: Record<DietType, DietPricing> = {
   vegetarian: { fullBoard: 70, breakfast: 20, lunch: 25, dinner: 27 },
   meat_dinner: { fullBoard: 78, breakfast: 20, lunch: 25, dinner: 35 },
@@ -44,6 +65,7 @@ let dietPricingByYear: Record<string, Record<DietType, DietPricing>> = {};
 let terraTaxiPrices: TaxiPrices | null = null;
 let terraDietPricing: Record<DietType, DietPricing> | null = null;
 let terraDietPricingByYear: Record<string, Record<DietType, DietPricing>> = {};
+let rentalNights: RentalNightPricing = { ...DEFAULT_RENTAL_NIGHTS };
 let loadPromise: Promise<void> | null = null;
 
 export type PricingProperty = 'quinta' | 'terra';
@@ -51,6 +73,44 @@ export type PricingProperty = 'quinta' | 'terra';
 export function getTaxiPrices(property: PricingProperty = 'quinta'): TaxiPrices {
   if (property === 'terra' && terraTaxiPrices) return terraTaxiPrices;
   return taxiPrices;
+}
+
+export function getRentalNights(): RentalNightPricing {
+  return rentalNights;
+}
+
+export interface RentalQuote {
+  nights: number;
+  highNights: number;
+  lowNights: number;
+  /** null si un tarif nécessaire n'est pas configuré. */
+  total: number | null;
+  missing: boolean;
+}
+
+/**
+ * Devis par défaut d'un séjour : chaque nuit (check-in inclus, check-out exclu)
+ * est tarifée selon le MOIS de la nuit (haute/basse saison). € TVAC.
+ */
+export function quoteRentalNights(checkIn: string, checkOut: string): RentalQuote | null {
+  const start = new Date(`${checkIn}T00:00:00`);
+  const end = new Date(`${checkOut}T00:00:00`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return null;
+  const nights = Math.round((end.getTime() - start.getTime()) / 86400000);
+  if (nights <= 0 || nights > 120) return null;
+  let highNights = 0;
+  let lowNights = 0;
+  const d = new Date(start);
+  for (let i = 0; i < nights; i++) {
+    if (rentalNights.high_months.includes(d.getMonth() + 1)) highNights++;
+    else lowNights++;
+    d.setDate(d.getDate() + 1);
+  }
+  const missing = (highNights > 0 && rentalNights.high == null) || (lowNights > 0 && rentalNights.low == null);
+  const total = missing
+    ? null
+    : Math.round((highNights * (rentalNights.high ?? 0) + lowNights * (rentalNights.low ?? 0)) * 100) / 100;
+  return { nights, highNights, lowNights, total, missing };
 }
 
 export function getDietPricing(
@@ -71,6 +131,56 @@ export function getDietPricing(
     if (years.length > 0) return dietPricingByYear[String(years[0])];
   }
   return dietPricing;
+}
+
+const foodTable = (value: unknown): Record<DietType, DietPricing> => {
+  const v = (value ?? {}) as Partial<Record<DietType, Partial<DietPricing>>>;
+  const table = {} as Record<DietType, DietPricing>;
+  (Object.keys(DEFAULT_DIET_PRICING) as DietType[]).forEach((diet) => {
+    table[diet] = { ...DEFAULT_DIET_PRICING[diet], ...(v[diet] ?? {}) };
+  });
+  return table;
+};
+
+/**
+ * Applique une ligne pricing_settings au store mémoire. Utilisé par
+ * loadPricing() ET par la page Products après une édition admin, pour que les
+ * getters synchrones reflètent la modification sans recharger l'app.
+ */
+export function applyPricingRow(key: string, value: unknown): void {
+  if (!value || typeof value !== 'object') return;
+  if (key === 'taxi') {
+    const v = value as Partial<TaxiPrices>;
+    taxiPrices = {
+      seats4: v.seats4 ?? DEFAULT_TAXI_PRICES.seats4,
+      seats6: v.seats6 ?? DEFAULT_TAXI_PRICES.seats6,
+      seats8: v.seats8 ?? DEFAULT_TAXI_PRICES.seats8,
+    };
+  }
+  if (key === 'taxi_terra') {
+    const v = value as Partial<TaxiPrices>;
+    terraTaxiPrices = {
+      seats4: v.seats4 ?? DEFAULT_TAXI_PRICES.seats4,
+      seats6: v.seats6 ?? DEFAULT_TAXI_PRICES.seats6,
+      seats8: v.seats8 ?? DEFAULT_TAXI_PRICES.seats8,
+    };
+  }
+  if (key === 'rental_nights') {
+    const v = value as Partial<RentalNightPricing>;
+    rentalNights = {
+      high: typeof v.high === 'number' && v.high > 0 ? v.high : null,
+      low: typeof v.low === 'number' && v.low > 0 ? v.low : null,
+      high_months: Array.isArray(v.high_months) && v.high_months.length > 0
+        ? v.high_months.filter((m) => Number.isInteger(m) && m >= 1 && m <= 12)
+        : [...DEFAULT_RENTAL_NIGHTS.high_months],
+    };
+  }
+  if (key === 'food') dietPricing = foodTable(value);
+  if (key === 'food_terra') terraDietPricing = foodTable(value);
+  const yearMatch = /^food_(\d{4})$/.exec(key);
+  if (yearMatch) dietPricingByYear[yearMatch[1]] = foodTable(value);
+  const terraYearMatch = /^food_terra_(\d{4})$/.exec(key);
+  if (terraYearMatch) terraDietPricingByYear[terraYearMatch[1]] = foodTable(value);
 }
 
 /**
@@ -94,38 +204,8 @@ export function loadPricing(): Promise<void> {
           loadPromise = null;
           return;
         }
-        const foodTable = (value: unknown): Record<DietType, DietPricing> => {
-          const v = (value ?? {}) as Partial<Record<DietType, Partial<DietPricing>>>;
-          const table = {} as Record<DietType, DietPricing>;
-          (Object.keys(DEFAULT_DIET_PRICING) as DietType[]).forEach((diet) => {
-            table[diet] = { ...DEFAULT_DIET_PRICING[diet], ...(v[diet] ?? {}) };
-          });
-          return table;
-        };
         for (const row of data) {
-          if (!row.value || typeof row.value !== 'object') continue;
-          if (row.key === 'taxi') {
-            const v = row.value as Partial<TaxiPrices>;
-            taxiPrices = {
-              seats4: v.seats4 ?? DEFAULT_TAXI_PRICES.seats4,
-              seats6: v.seats6 ?? DEFAULT_TAXI_PRICES.seats6,
-              seats8: v.seats8 ?? DEFAULT_TAXI_PRICES.seats8,
-            };
-          }
-          if (row.key === 'taxi_terra') {
-            const v = row.value as Partial<TaxiPrices>;
-            terraTaxiPrices = {
-              seats4: v.seats4 ?? DEFAULT_TAXI_PRICES.seats4,
-              seats6: v.seats6 ?? DEFAULT_TAXI_PRICES.seats6,
-              seats8: v.seats8 ?? DEFAULT_TAXI_PRICES.seats8,
-            };
-          }
-          if (row.key === 'food') dietPricing = foodTable(row.value);
-          if (row.key === 'food_terra') terraDietPricing = foodTable(row.value);
-          const yearMatch = /^food_(\d{4})$/.exec(row.key);
-          if (yearMatch) dietPricingByYear[yearMatch[1]] = foodTable(row.value);
-          const terraYearMatch = /^food_terra_(\d{4})$/.exec(row.key);
-          if (terraYearMatch) terraDietPricingByYear[terraYearMatch[1]] = foodTable(row.value);
+          applyPricingRow(row.key, row.value);
         }
       } catch {
         // Network failure → keep defaults; pricing must never break the app.
