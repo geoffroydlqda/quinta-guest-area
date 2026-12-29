@@ -136,7 +136,7 @@ function datePlusOne(d: string): string {
   return t.toISOString().slice(0, 10);
 }
 
-async function upsertBooking(admin: ReturnType<typeof createClient>, b: BookingRow) {
+async function upsertBooking(admin: ReturnType<typeof createClient>, b: BookingRow, restoreDeleted = true) {
   if (!b.check_in_date || !b.check_out_date) return { id: b.id, skipped: "no_dates" };
   const token = await googleAccessToken();
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
@@ -158,8 +158,16 @@ async function upsertBooking(admin: ReturnType<typeof createClient>, b: BookingR
       throw new Error(`GET ${getR.status}: ${(await getR.text()).slice(0, 200)}`);
     } else {
       const ev = await getR.json();
+      // Supprimé à la main dans Calendar : Google répond 200 avec
+      // status "cancelled" (corbeille), PAS 404 — un simple PATCH des dates
+      // réussissait sur un événement invisible (cas Dia do amor, 29 déc 2026).
+      // Une modification dans l'admin le remet au calendrier ; le backfill, lui,
+      // respecte la suppression.
+      const wasDeleted = ev.status === "cancelled";
+      if (wasDeleted && !restoreDeleted) return { id: b.id, skipped: "deleted_in_calendar" };
       const ownDescription = !ev.description || String(ev.description).includes("guest.quintamor.com/admin/guest/");
       const patch: Record<string, unknown> = { ...dates };
+      if (wasDeleted) patch.status = "confirmed";
       // Evenement gere par la fonction : le titre suit les renommages du
       // booking (avant, seul le POST initial posait summary — corrige 25 aout 2026)
       if (ownDescription) {
@@ -169,8 +177,14 @@ async function upsertBooking(admin: ReturnType<typeof createClient>, b: BookingR
       const r = await fetch(`${CAL_API}/calendars/${encodeURIComponent(CALENDAR_ID)}/events/${encodeURIComponent(eventId)}`, {
         method: "PATCH", headers, body: JSON.stringify(patch),
       });
-      if (!r.ok) throw new Error(`PATCH ${r.status}: ${(await r.text()).slice(0, 200)}`);
-      ok = true;
+      if (wasDeleted) {
+        // Restauration refusée ou sans effet -> on recrée l'événement.
+        const restored = r.ok ? (await r.json()).status === "confirmed" : false;
+        if (restored) ok = true; else eventId = null;
+      } else {
+        if (!r.ok) throw new Error(`PATCH ${r.status}: ${(await r.text()).slice(0, 200)}`);
+        ok = true;
+      }
     }
   }
   if (!eventId) {
@@ -256,7 +270,7 @@ serve(async (req) => {
         if (b.is_test) continue; // les bookings de test ne vont jamais au calendrier
         try {
           if (b.cancelled_at) { results.push(await removeCancelledEvent(b)); continue; }
-          results.push(await upsertBooking(admin, b));
+          results.push(await upsertBooking(admin, b, false));
         }
         catch (e) { results.push({ id: b.id, error: String(e).slice(0, 200) }); }
       }
