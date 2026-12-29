@@ -134,16 +134,16 @@ Toute modification de schéma passe par un fichier SQL dans `supabase/migrations
 
 ⚠️ Elles ne se déploient PAS via le push GitHub. Depuis que les connecteurs MCP Supabase/Vercel sont branchés sur la session, utiliser `mcp__Supabase__deploy_edge_function` (et `apply_migration` pour le SQL). Si une fonction est modifiée dans le repo, penser à la redéployer. Certaines ont `verify_jwt = false` dans `supabase/config.toml` (dont `payment-reminders`, appelée par le cron avec `x-cron-key`). ⚠️ `deploy_edge_function` prend un param `verify_jwt` : TOUJOURS le passer à la valeur ACTUELLE de la fonction (la plupart des fonctions à x-cron-key/webhook = `false` ; le laisser à true casse les crons et webhooks EN SILENCE — vécu 3→10 nov 2026 sur stripe-sales, webhook Stripe en 401 pendant une semaine).
 
-## Conditions générales (T&C) acceptées au paiement
+## Conditions générales (T&C) — source unique (29 déc 2026)
 
-Deux endroits, à ne plus jamais rechercher (galère vécue deux fois — août puis sept 2026) :
+**Source de vérité = table `terms_versions`**, éditée dans **/admin/terms** (`TermsAdminPage`, onglet `terms`) et affichée sur la page publique **guest.quintamor.com/terms** (`src/pages/Terms.tsx` ; `/terms/1.2` = archive). Ne JAMAIS recopier une clause ailleurs (email, app, site, brochure) : mettre le lien.
 
-1. **Le PDF** : Supabase Storage, bucket public `legal` → `quinta-do-amor-general-conditions-v1.2.pdf` (uploadé le 20 août 2026 via l'Edge Function dédiée `legal-upload`). URL publique : `https://fnlgeeuohvethmfpsxpf.supabase.co/storage/v1/object/public/legal/quinta-do-amor-general-conditions-v1.2.pdf`.
-2. **Le lien de la case à cocher Stripe** (celui que le guest voit au checkout) : configuré dans le **Stripe Dashboard → Settings → Business → Public details → Terms of service**. ⚠️ Ce réglage n'apparaît NI dans le code, NI via l'API Stripe (`/v1/account` ne l'expose pas), NI dans le HTML statique du checkout — c'est pour ça qu'il est introuvable si on ne le sait pas.
-
-Le code (`stripe-checkout`) se contente d'exiger l'acceptation (`consent_collection[terms_of_service]=required`, avec retry sans consent si Stripe refuse) ; chaque acceptation est archivée dans `terms_acceptances` par `stripe-webhook` (migration `20260820140000`).
-
-**Pour publier une nouvelle version (v1.3…)** : uploader le nouveau PDF dans le bucket `legal` sous un NOUVEAU nom (ne jamais écraser l'ancien — il fait preuve de ce que les guests précédents ont accepté), puis mettre à jour l'URL dans le Stripe Dashboard au même endroit.
+- Un seul brouillon à la fois (index unique) ; `published_at` = publiée. **Une version publiée est immuable** (trigger `terms_versions_guard`) : pour corriger, publier une nouvelle version. Version en vigueur = dernière publiée dont `effective_from` <= aujourd'hui.
+- Lecture publique uniquement par la RPC `get_public_terms(p_version)` (security definer, versions publiées seulement) ; la table n'est lisible que par les admins.
+- Format du texte : `src/lib/termsFormat.ts` (# titre, ## sous-titre, `1.1.` clause, `- ` puce, `| a | b |` tableau). Textes sources : `docs/legal/`.
+- **Lien de la case Stripe** : Stripe Dashboard → Settings → Business → Public details → Terms of service (introuvable dans le code et l'API). Doit pointer vers https://guest.quintamor.com/terms ; une fois fait, cliquer « I've updated the link in Stripe » dans /admin/terms → `app_settings.terms.stripe_linked_at`.
+- **Preuve** : `terms_acceptances` (archivée par `stripe-webhook`) reçoit `terms_version` par le trigger `stamp_terms_version`, seulement APRÈS `stripe_linked_at` (avant, on ignore quel document le guest a vu → null). Le trigger ne peut pas bloquer l'insertion.
+- Historique PDF (bucket public `legal`, ne jamais écraser) : v1.2 du 20 août 2026 (frais d'annulation > 180 j = 500 €) et `T&C 1.3.pdf` du 14 sept 2026 (seul changement : 1 500 €).
 
 ## Authentification
 

@@ -7,7 +7,7 @@ import { useAllowedProperties } from "@/hooks/useAllowedProperties";
 import {
   LayoutDashboard, CalendarRange, Users, Wallet, Car,
   BedDouble, LogOut, ExternalLink, ChefHat, MoreHorizontal, X, Landmark, UserCog, Package, Boxes,
-  Moon, Sun, TrendingUp, Paperclip, Mail, PanelLeftClose, PanelLeftOpen, ListTodo, Wrench,
+  Moon, Sun, TrendingUp, Paperclip, Mail, PanelLeftClose, PanelLeftOpen, ListTodo, Wrench, ScrollText,
 } from "lucide-react";
 import { NotificationBell } from "@/components/admin/NotificationBell";
 
@@ -46,6 +46,7 @@ const NAV_GROUPS = [
   // séparé de Finance par une petite ligne (label null = divider au rendu).
   { label: null, items: [
     { to: "/admin/toolbox", label: "Toolbox", icon: Wrench, tab: "toolbox" },
+    { to: "/admin/terms", label: "Terms", icon: ScrollText, tab: "terms" },
     { to: "/admin/staff", label: "Staff", icon: UserCog, tab: "staff" },
   ]},
 ] as const;

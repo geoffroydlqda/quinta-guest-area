@@ -751,6 +751,51 @@ export type Database = {
         }
         Relationships: []
       }
+      terms_versions: {
+        Row: {
+          body: string
+          change_note: string | null
+          created_at: string
+          effective_from: string | null
+          id: string
+          pdf_url: string | null
+          published_at: string | null
+          published_by: string | null
+          updated_at: string
+          version: string
+        }
+        Insert: {
+          body?: string
+          change_note?: string | null
+          created_at?: string
+          effective_from?: string | null
+          id?: string
+          pdf_url?: string | null
+          published_at?: string | null
+          published_by?: string | null
+          updated_at?: string
+          version: string
+        }
+        Update: {
+          body?: string
+          change_note?: string | null
+          created_at?: string
+          effective_from?: string | null
+          id?: string
+          pdf_url?: string | null
+          published_at?: string | null
+          published_by?: string | null
+          updated_at?: string
+          version?: string
+        }
+        Relationships: []
+      }
+      terms_acceptances: {
+        Row: { id: string; booking_id: string | null; email: string | null; accepted_at: string; terms_version: string | null }
+        Insert: { id?: string; booking_id?: string | null; email?: string | null; accepted_at?: string; terms_version?: string | null }
+        Update: { id?: string; booking_id?: string | null; email?: string | null; accepted_at?: string; terms_version?: string | null }
+        Relationships: []
+      }
       toolbox_contacts: {
         Row: {
           id: string
@@ -1799,6 +1844,10 @@ export type Database = {
       is_admin: { Args: never; Returns: boolean }
       is_admin_email: { Args: never; Returns: boolean }
       check_is_admin_email: { Args: { check_email: string }; Returns: boolean }
+      get_public_terms: {
+        Args: { p_version?: string }
+        Returns: { version: string; body: string; pdf_url: string | null; effective_from: string; published_at: string; is_current: boolean }[]
+      }
     }
     Enums: {
       payment_status: "pending" | "deposit_paid" | "paid_in_full" | "overdue"
