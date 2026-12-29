@@ -3,9 +3,7 @@
 | | Time | Amount |
 | 1 | To secure the booking | 30% of the rental price |
 | 2 | 60 days before check-in date | 70% of the rental price |
-| 3 | 7 days before check-in date | food, transportation, extras + 1000€ refundable deposit* |
-
-*A refundable deposit (1000€) must be paid via bank transfer 7 (seven) days before the event date. The deposit will be refunded within 7 days after check-out, provided all contractual terms are met.
+| 3 | 7 days before check-in date | food, transportation, extras |
 
 # Cancellations
 
@@ -15,22 +13,18 @@
 | 3 | between 120 and 60 days prior to check-in date | 60% of the rental price |
 | 4 | 60 days or less before check-in date | no refund |
 
-# Security deposit terms
+# House rules and damages
 
-A refundable security deposit of €1,000 is required for all retreat bookings at Quinta do Amor.
+The property, facilities, and equipment must be returned in satisfactory condition. The following conditions apply:
 
-The deposit will be refunded within 7 days after check-out, provided that the property, facilities, and equipment are returned in satisfactory condition and all terms of the rental agreement have been respected.
-
-The following conditions apply:
-
-- Any damage, breakage, loss, excessive wear, or staining affecting the property, furniture, décor, linens, kitchen equipment, yoga equipment, outdoor areas, or any other items belonging to Quinta do Amor will be charged to the guest and deducted from the security deposit.
-- Furniture, decorative elements, mattresses, yoga equipment, tables, chairs, and all other movable items relocated during the retreat must be returned to their original position prior to departure. If the Quinta do Amor team is required to restore the layout of the spaces, a logistical fee of €45 per hour will be deducted from the security deposit.
+- Any damage, breakage, loss, excessive wear, or staining affecting the property, furniture, décor, linens, kitchen equipment, yoga equipment, outdoor areas, or any other items belonging to Quinta do Amor will be charged to the client.
+- Furniture, decorative elements, mattresses, yoga equipment, tables, chairs, and all other movable items relocated during the retreat must be returned to their original position prior to departure. If the Quinta do Amor team is required to restore the layout of the spaces, a logistical fee of €45 per hour will be charged to the client.
 - The retreat organizer is responsible for ensuring that all participants respect the property, facilities, surrounding nature, and house rules throughout the stay.
 - Additional cleaning fees may apply in cases of excessive dirtiness, stains, waste left on the property, or abnormal cleaning requirements beyond standard hospitality use.
 - Quiet hours (10pm - 8am) and respect for neighboring properties and the natural environment must be observed at all times.
-- Unauthorized events, additional guests exceeding the agreed capacity, or use of restricted areas may result in partial or full retention of the security deposit.
-- Smoking inside the buildings is strictly prohibited. Any damages or deep-cleaning costs resulting from smoking indoors will be deducted from the deposit.
-- In the event that repair, replacement, cleaning, or logistical costs exceed the amount of the security deposit, the retreat organizer agrees to cover any remaining balance upon request.
+- Unauthorized events, additional guests exceeding the agreed capacity, and use of restricted areas are not permitted. Any resulting costs will be charged to the client.
+- Smoking inside the buildings is strictly prohibited. Any damages or deep-cleaning costs resulting from smoking indoors will be charged to the client.
+- Repair, replacement, cleaning, and logistical costs are invoiced to the client after the stay and are payable upon request.
 - Quinta do Amor reserves the right to document damages and associated costs with photographs, invoices, quotations, or repair estimates.
 
 # General conditions
@@ -112,9 +106,7 @@ The use of disposable plates, cups, cutlery, balloons, and single-use plastics i
 
 6.6. A rental is considered confirmed after payment of 30% of the final rental agreed amount. Another 70% must be paid no later than 60 (sixty) days before the event date.
 
-6.6.1. A deposit (1000€) must be paid via bank transfer 7 (seven) days before the event date together with the catering fee. The deposit will be refunded within 7 days after check-out, provided all contractual terms are met.
-
-6.6.2. Rentals totaling less than €2,500 must be paid in full to secure the booking.
+6.6.1. Rentals totaling less than €2,500 must be paid in full to secure the booking.
 
 6.7. Payments may be made via:
 
@@ -179,7 +171,7 @@ The use of disposable plates, cups, cutlery, balloons, and single-use plastics i
 
 9.8. Nothing in these terms excludes or limits our liability for harm to a person's life, physical or moral integrity or health, for intentional misconduct or gross negligence, for damage caused to third parties outside the contract, or for anything else that cannot lawfully be excluded or limited. Such claims are handled separately from the refunds described above and, where applicable, through our insurance. Consumers keep all the rights granted to them by law.
 
-9.9. If one or more guests feel unwell after a meal, the client must inform our team immediately, encourage them to seek medical advice, and share with us the information needed to identify the cause (meals taken, time of first symptoms, number of guests affected), together with any medical confirmation the guests concerned agree to share. Our insurer requires food poisoning to be medically confirmed. Food brought in or prepared by the client, its guests or an external caterer is not our responsibility.
+9.9. If one or more guests feel unwell after a meal, the client must inform our team immediately, encourage them to seek medical advice, and share with us the information needed to identify the cause (meals taken, time of first symptoms, number of guests affected), together with any medical confirmation the guests concerned agree to share. Food brought in or prepared by the client, its guests or an external caterer is not our responsibility.
 
 9.10. Any payment, discount or gesture offered beyond what these terms provide is made as goodwill. It is not an admission of liability and does not set a precedent.
 
