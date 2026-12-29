@@ -28,6 +28,8 @@ import BookingSelector from "./pages/BookingSelector";
 import InvitePage from "./pages/InvitePage";
 import PaymentSuccess from "./pages/PaymentSuccess";
 import NotFound from "./pages/NotFound";
+import Terms from "./pages/Terms";
+import AdminTerms from "./pages/AdminTerms";
 import { loadPricing } from "@/lib/pricing";
 
 const queryClient = new QueryClient();
@@ -53,6 +55,8 @@ const App = () => (
               <Route path="/investors/:token" element={<InvestorReport />} />
               <Route path="/partner/:token" element={<PartnerSummary />} />
               <Route path="/payment-success" element={<PaymentSuccess />} />
+              <Route path="/terms" element={<Terms />} />
+              <Route path="/terms/:version" element={<Terms />} />
               {/* Protected routes - require authentication */}
               <Route path="/bookings" element={<BookingSelector />} />
               <Route path="/dashboard" element={<Dashboard />} />
@@ -86,6 +90,7 @@ const App = () => (
               <Route path="/admin/inventory" element={<AdminInventory />} />
               <Route path="/admin/tasks" element={<AdminTasks />} />
               <Route path="/admin/toolbox" element={<AdminToolbox />} />
+              <Route path="/admin/terms" element={<AdminTerms />} />
               <Route path="/admin/:section" element={<Admin />} />
               {/* Legacy route redirect */}
               <Route path="/setup" element={

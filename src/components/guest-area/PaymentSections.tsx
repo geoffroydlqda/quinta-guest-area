@@ -216,7 +216,9 @@ export function NextPaymentCard({ insts, onPay, paying }: { insts: PaymentInstal
       </div>
       <div className="mt-4 pt-4 border-t border-border/70 text-xs text-muted-foreground">
         Secure payment — you'll be redirected to our payment partner Stripe, where
-        you'll be asked to accept our Terms &amp; Conditions before paying.
+        you'll be asked to accept our{' '}
+        <a href="/terms" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Terms &amp; Conditions</a>{' '}
+        before paying.
         {/* Gros montants (conversion USD ~2 % ≥ 10 €) : on pousse le virement EUR
             — stripe-checkout garde ces paiements en EUR même pour une fiche US
             (l'IBAN s'affiche via l'option bank transfer du checkout), le bouton

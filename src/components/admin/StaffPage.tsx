@@ -32,6 +32,7 @@ export const ADMIN_TABS: { key: string; label: string }[] = [
   { key: "rooms", label: "Housekeeping" },
   { key: "inventory", label: "Inventory" },
   { key: "toolbox", label: "Toolbox" },
+  { key: "terms", label: "Terms" },
   { key: "finance", label: "Accounting" },
   { key: "analytics", label: "Analytics" },
   { key: "receipts", label: "Receipts" },
