@@ -17,7 +17,7 @@ import { getProperty, usePropertyFilter, PROPERTY_SHORT } from "@/lib/property";
  * - comptage guide la VEILLE de chaque evenement (jour tampon sans client),
  *   lieu par lieu, sur telephone — horodate et signe ;
  * - shopping list automatique groupee par fournisseur (quantite = par - stock).
- * Les alertes (rappel Luis a J-1, escalade Geoffroy) sont portees par
+ * L'alerte du jour J (Geoffroy seulement, plus d'email a Luis) est portee par
  * l'Edge Function inventory-reminder (cron quotidien).
  */
 

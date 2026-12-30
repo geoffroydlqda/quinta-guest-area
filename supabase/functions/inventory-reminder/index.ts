@@ -1,12 +1,11 @@
 // Rappels d'inventaire (12 nov 2026) — logique "comptage la veille de l'event".
 // Cron quotidien (inventory-reminder-daily, 07:35 UTC, x-cron-key) :
-// - J-1 avant le prochain check-in (jour tampon sans client) et aucun comptage
-//   termine ce jour-la -> email de rappel a Luis (staff_profiles, role Logistics),
-//   avec la shopping list du moment.
-// - Jour J et toujours aucun comptage depuis la veille -> escalade a Geoffroy
-//   (hello@), Luis en copie.
-// Dedoublonnage via reminder_log (type inventory_count_due / inventory_count_overdue,
-// un envoi par booking et par type). {preview:true} (JWT admin ou x-cron-key) =
+// - PLUS AUCUN email a Luis (demande Geoffroy, 30 dec 2026) : le rappel de J-1
+//   et la copie de l'alerte du jour J sont supprimes.
+// - Jour J et toujours aucun comptage depuis la veille -> alerte a Geoffroy
+//   (hello@) uniquement.
+// Dedoublonnage via reminder_log (type inventory_count_overdue, un envoi par
+// booking). {preview:true} (JWT admin ou x-cron-key) =
 // dry-run sans envoi.
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -77,7 +76,7 @@ serve(async (req) => {
     if (!next?.check_in_date) return json({ ok: true, action: "none", reason: "no upcoming booking" });
 
     const dueDay = addDays(next.check_in_date, -1);
-    if (today < dueDay) return json({ ok: true, action: "none", reason: "count not due yet", dueDay });
+    if (today <= dueDay) return json({ ok: true, action: "none", reason: "count not overdue yet", dueDay });
 
     // Comptage deja fait depuis le jour tampon ?
     const { data: counts } = await admin.from("inventory_counts")
@@ -86,19 +85,14 @@ serve(async (req) => {
       .order("completed_at", { ascending: false }).limit(1);
     if (counts?.length) return json({ ok: true, action: "none", reason: "count already done", dueDay });
 
-    const kind = today === dueDay ? "inventory_count_due" : "inventory_count_overdue";
+    const kind = "inventory_count_overdue";
 
     // Dedup : un envoi par booking et par type.
     const { data: already } = await admin.from("reminder_log")
       .select("id").eq("type", kind).eq("booking_id", next.id).eq("status", "sent").limit(1);
     if (already?.length) return json({ ok: true, action: "none", reason: "already sent", kind });
 
-    // Destinataires : Luis (Logistics), escalade avec Geoffroy en plus.
-    const { data: staff } = await admin.from("staff_profiles")
-      .select("name,email,role").eq("active", true).ilike("role", "%logistic%").not("email", "is", null).limit(1);
-    const luis = staff?.[0];
-    const to = kind === "inventory_count_due" ? [luis?.email ?? OWNER_EMAIL] : [OWNER_EMAIL];
-    const cc = kind === "inventory_count_overdue" && luis?.email ? [luis.email] : undefined;
+    const to = [OWNER_EMAIL];
 
     // Shopping list du moment (pour rendre l'email actionnable).
     const { data: items } = await admin.from("inventory_items")
@@ -114,24 +108,20 @@ serve(async (req) => {
       : `<p>The shopping list will appear once the count is done.</p>`;
 
     const arrival = new Date(`${next.check_in_date}T12:00:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-    const subject = kind === "inventory_count_due"
-      ? `Inventory count today — ${next.retreat_name} arrives tomorrow`
-      : `⚠️ Inventory count NOT done — ${next.retreat_name} arrives today`;
-    const intro = kind === "inventory_count_due"
-      ? `<p>Hi Luis,</p><p>Today is the buffer day before <b>${esc(next.retreat_name)}</b> (arrival ${esc(arrival)}). Please count the housekeeping stock and buy what's missing.</p>`
-      : `<p>The pre-event inventory count was <b>not done</b> on the buffer day. <b>${esc(next.retreat_name)}</b> arrives today (${esc(arrival)}).</p>`;
+    const subject = `⚠️ Inventory count NOT done — ${next.retreat_name} arrives today`;
+    const intro = `<p>The pre-event inventory count was <b>not done</b> on the buffer day. <b>${esc(next.retreat_name)}</b> arrives today (${esc(arrival)}).</p>`;
     const html = `${intro}${listHtml}<p><a href="${INVENTORY_URL}" style="display:inline-block;background:#CAE8BD;color:#35532A;font-weight:600;border-radius:10px;padding:10px 18px;text-decoration:none">Open Inventory</a></p>`;
 
-    if (preview) return json({ ok: true, preview: true, kind, to, cc, subject, to_buy: toBuy.length });
+    if (preview) return json({ ok: true, preview: true, kind, to, subject, to_buy: toBuy.length });
 
-    const sent = await resend.emails.send({ from: FROM_EMAIL, to, cc, subject, html });
+    const sent = await resend.emails.send({ from: FROM_EMAIL, to, subject, html });
     await admin.from("reminder_log").insert({
       type: kind, booking_id: next.id, recipient: to.join(", "), subject,
       status: sent.error ? "error" : "sent", error: sent.error ? String(sent.error.message ?? sent.error) : null,
       body_html: html, resend_id: sent.data?.id ?? null,
     });
     if (sent.error) return json({ ok: false, error: String(sent.error.message ?? sent.error) }, 500);
-    return json({ ok: true, action: "sent", kind, to, cc });
+    return json({ ok: true, action: "sent", kind, to });
   } catch (e) {
     console.error("inventory-reminder error:", e);
     return json({ error: String(e).slice(0, 300) }, 500);
